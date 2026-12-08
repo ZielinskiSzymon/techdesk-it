@@ -1,6 +1,7 @@
 let currentUser = null;
 let csrfToken = '';
 let allTickets = [];
+let allKbArticles = [];
 
 async function initCsrf() {
     const res = await fetch('/api/csrf-token');
@@ -27,15 +28,17 @@ function showAlert(msg, type = 'error') {
 }
 
 function switchTab(activeId) {
-    ['tickets', 'profile', 'admin'].forEach(name => {
+    ['tickets', 'kb', 'profile', 'admin'].forEach(name => {
         document.getElementById(`tab-${name}`).classList.toggle('active', name === activeId);
         document.getElementById(`${name}-view`).classList.toggle('hidden', name !== activeId);
     });
     if (activeId === 'tickets') loadTickets();
+    if (activeId === 'kb') loadKb();
     if (activeId === 'admin') loadAdminPanel();
 }
 
 document.getElementById('tab-tickets').addEventListener('click', () => switchTab('tickets'));
+document.getElementById('tab-kb').addEventListener('click', () => switchTab('kb'));
 document.getElementById('tab-profile').addEventListener('click', () => switchTab('profile'));
 document.getElementById('tab-admin').addEventListener('click', () => switchTab('admin'));
 
@@ -49,23 +52,20 @@ async function checkAuth() {
         document.getElementById('user-bar').classList.remove('hidden');
         document.getElementById('user-info').textContent = `${currentUser.username} (${currentUser.role})`;
 
-        if (currentUser.role === 'admin') {
-            document.getElementById('tab-admin').classList.remove('hidden');
-        } else {
-            document.getElementById('tab-admin').classList.add('hidden');
-        }
+        const isAdmin = currentUser.role === 'admin';
+        document.getElementById('tab-admin').classList.toggle('hidden', !isAdmin);
+        document.getElementById('kb-admin-box').classList.toggle('hidden', !isAdmin);
         switchTab('tickets');
     } else {
         currentUser = null;
         document.getElementById('auth-section').classList.remove('hidden');
-        document.getElementById('tickets-view').classList.add('hidden');
-        document.getElementById('profile-view').classList.add('hidden');
-        document.getElementById('admin-view').classList.add('hidden');
-        document.getElementById('nav-tabs').classList.add('hidden');
-        document.getElementById('user-bar').classList.add('hidden');
+        ['tickets-view', 'kb-view', 'profile-view', 'admin-view', 'nav-tabs', 'user-bar'].forEach(id => {
+            document.getElementById(id).classList.add('hidden');
+        });
     }
 }
 
+// Autoryzacja
 document.getElementById('register-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const res = await apiFetch('/api/register', {
@@ -105,6 +105,7 @@ document.getElementById('logout-btn').addEventListener('click', async () => {
     checkAuth();
 });
 
+// Zgłoszenia
 document.getElementById('ticket-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const res = await apiFetch('/api/tickets', {
@@ -188,13 +189,14 @@ async function renderTickets() {
 
         const meta = document.createElement('small');
         meta.style.color = '#94a3b8';
-        meta.textContent = `Autor: ${t.author} | Utworzono: ${t.created_at}`;
+        meta.textContent = `Autor: ${t.author} | Opiekun: ${t.assignee_name || 'Nieprzypisano'} | Data: ${t.created_at}`;
 
         const desc = document.createElement('p');
         desc.textContent = t.description;
 
         card.append(header, meta, desc);
 
+        // Przyciski akcji
         const actions = document.createElement('div');
         actions.className = 'actions-row';
 
@@ -209,7 +211,7 @@ async function renderTickets() {
         if (t.status === 'otwarte' && currentUser.role === 'admin') {
             const progBtn = document.createElement('button');
             progBtn.className = 'btn btn-amber btn-sm';
-            progBtn.textContent = 'Oznacz: W trakcie';
+            progBtn.textContent = 'Przyjmij (W trakcie)';
             progBtn.addEventListener('click', () => updateTicketStatus(t.id, 'progress'));
             actions.appendChild(progBtn);
         }
@@ -222,8 +224,39 @@ async function renderTickets() {
             actions.appendChild(closeBtn);
         }
 
+        if (currentUser.role === 'admin') {
+            const delBtn = document.createElement('button');
+            delBtn.className = 'btn btn-outline btn-sm';
+            delBtn.style.color = '#f87171';
+            delBtn.textContent = 'Usuń';
+            delBtn.addEventListener('click', () => deleteTicket(t.id));
+            actions.appendChild(delBtn);
+        }
+
         if (actions.children.length > 0) card.appendChild(actions);
 
+        // System oceny dla zamkniętych zgłoszeń
+        if (t.status === 'zamknięte') {
+            const rBox = document.createElement('div');
+            rBox.className = 'rating-box';
+            if (t.rating) {
+                rBox.textContent = `Ocena rozwiązania: ${'★'.repeat(t.rating)}${'☆'.repeat(5 - t.rating)} (${t.rating}/5)`;
+            } else if (currentUser.id === t.user_id) {
+                const label = document.createElement('span');
+                label.textContent = 'Oceń obsługę: ';
+                rBox.appendChild(label);
+                for (let s = 1; s <= 5; s++) {
+                    const sBtn = document.createElement('button');
+                    sBtn.className = 'star-btn';
+                    sBtn.textContent = `${s}★`;
+                    sBtn.addEventListener('click', () => rateTicket(t.id, s));
+                    rBox.appendChild(sBtn);
+                }
+            }
+            if (rBox.childNodes.length > 0) card.appendChild(rBox);
+        }
+
+        // Komentarze
         const commentsBox = document.createElement('div');
         commentsBox.className = 'comments-box';
 
@@ -232,33 +265,50 @@ async function renderTickets() {
 
         comments.forEach(c => {
             const item = document.createElement('div');
-            item.className = 'comment-item';
-            item.textContent = `${c.author} (${c.author_role}): ${c.content}`;
+            item.className = `comment-item ${c.is_internal ? 'comment-internal' : ''}`;
+            const prefix = c.is_internal ? '[NOTATKA WEWNĘTRZNA] ' : '';
+            item.textContent = `${prefix}${c.author} (${c.author_role}): ${c.content}`;
             commentsBox.appendChild(item);
         });
 
         const form = document.createElement('form');
         form.className = 'comment-form';
         const input = document.createElement('input');
+        input.type = 'text';
         input.placeholder = 'Napisz komentarz...';
         input.required = true;
+        form.appendChild(input);
+
+        let internalCheckbox = null;
+        if (currentUser.role === 'admin') {
+            const lbl = document.createElement('label');
+            lbl.className = 'internal-check';
+            internalCheckbox = document.createElement('input');
+            internalCheckbox.type = 'checkbox';
+            lbl.append(internalCheckbox, document.createTextNode('Wewnętrzna'));
+            form.appendChild(lbl);
+        }
+
         const btn = document.createElement('button');
         btn.type = 'submit';
         btn.className = 'btn btn-primary btn-sm';
         btn.textContent = 'Wyślij';
+        form.appendChild(btn);
 
         form.addEventListener('submit', async (e) => {
             e.preventDefault();
             const r = await apiFetch(`/api/tickets/${t.id}/comments`, {
                 method: 'POST',
-                body: JSON.stringify({ content: input.value })
+                body: JSON.stringify({
+                    content: input.value,
+                    isInternal: internalCheckbox ? internalCheckbox.checked : false
+                })
             });
             const data = await r.json();
             showAlert(r.ok ? data.message : data.error, r.ok ? 'success' : 'error');
             if (r.ok) loadTickets();
         });
 
-        form.append(input, btn);
         commentsBox.appendChild(form);
         card.appendChild(commentsBox);
         list.appendChild(card);
@@ -272,6 +322,25 @@ async function updateTicketStatus(id, action) {
     if (res.ok) loadTickets();
 }
 
+async function rateTicket(id, rating) {
+    const res = await apiFetch(`/api/tickets/${id}/rate`, {
+        method: 'POST',
+        body: JSON.stringify({ rating })
+    });
+    const data = await res.json();
+    showAlert(res.ok ? data.message : data.error, res.ok ? 'success' : 'error');
+    if (res.ok) loadTickets();
+}
+
+async function deleteTicket(id) {
+    if (!confirm(`Czy na pewno usunąć zgłoszenie #${id}?`)) return;
+    const res = await apiFetch(`/api/tickets/${id}`, { method: 'DELETE' });
+    const data = await res.json();
+    showAlert(res.ok ? data.message : data.error, res.ok ? 'success' : 'error');
+    if (res.ok) loadTickets();
+}
+
+// Modal edycji
 function openEditModal(ticket) {
     document.getElementById('edit-id').value = ticket.id;
     document.getElementById('edit-title').value = ticket.title;
@@ -303,6 +372,61 @@ document.getElementById('edit-ticket-form').addEventListener('submit', async (e)
     }
 });
 
+// Baza Wiedzy
+async function loadKb() {
+    const res = await fetch('/api/kb');
+    if (!res.ok) return;
+    allKbArticles = await res.json();
+    renderKb();
+}
+
+function renderKb() {
+    const q = document.getElementById('kb-search').value.toLowerCase();
+    const list = document.getElementById('kb-list');
+    list.innerHTML = '';
+
+    allKbArticles
+        .filter(a => a.title.toLowerCase().includes(q) || a.content.toLowerCase().includes(q) || a.category.toLowerCase().includes(q))
+        .forEach(a => {
+            const box = document.createElement('div');
+            box.className = 'kb-item';
+            const h3 = document.createElement('h3');
+            h3.textContent = `${a.title} `;
+            const badge = document.createElement('span');
+            badge.className = 'badge badge-cat';
+            badge.textContent = a.category;
+            h3.appendChild(badge);
+            const p = document.createElement('p');
+            p.textContent = a.content;
+            const meta = document.createElement('small');
+            meta.style.color = '#94a3b8';
+            meta.textContent = `Autor: ${a.author} | ${a.created_at}`;
+            box.append(h3, p, meta);
+            list.appendChild(box);
+        });
+}
+
+document.getElementById('kb-search').addEventListener('input', renderKb);
+
+document.getElementById('kb-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const res = await apiFetch('/api/kb', {
+        method: 'POST',
+        body: JSON.stringify({
+            title: document.getElementById('kb-title').value,
+            category: document.getElementById('kb-category').value,
+            content: document.getElementById('kb-content').value
+        })
+    });
+    const data = await res.json();
+    showAlert(res.ok ? data.message : data.error, res.ok ? 'success' : 'error');
+    if (res.ok) {
+        e.target.reset();
+        loadKb();
+    }
+});
+
+// Profil
 document.getElementById('password-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const res = await apiFetch('/api/profile/password', {
@@ -317,11 +441,38 @@ document.getElementById('password-form').addEventListener('submit', async (e) =>
     if (res.ok) e.target.reset();
 });
 
+// Panel Admina
 async function loadAdminPanel() {
-    const [uRes, lRes] = await Promise.all([
+    const [uRes, lRes, sRes] = await Promise.all([
         fetch('/api/admin/users'),
-        fetch('/api/admin/logs')
+        fetch('/api/admin/logs'),
+        fetch('/api/admin/stats')
     ]);
+
+    if (sRes.ok) {
+        const stats = await sRes.json();
+        document.getElementById('admin-avg-rating').textContent = stats.avgRating.toFixed(1);
+        document.getElementById('admin-rated-count').textContent = `Liczba ocen: ${stats.ratedCount}`;
+
+        const chart = document.getElementById('admin-chart');
+        chart.innerHTML = '';
+        const max = Math.max(1, ...stats.byCategory.map(c => c.count));
+        stats.byCategory.forEach(c => {
+            const row = document.createElement('div');
+            row.className = 'bar-row';
+            const lbl = document.createElement('div');
+            lbl.className = 'bar-label';
+            lbl.textContent = `${c.category}: ${c.count}`;
+            const track = document.createElement('div');
+            track.className = 'bar-track';
+            const fill = document.createElement('div');
+            fill.className = 'bar-fill';
+            fill.style.width = `${(c.count / max) * 100}%`;
+            track.appendChild(fill);
+            row.append(lbl, track);
+            chart.appendChild(row);
+        });
+    }
 
     if (uRes.ok) {
         const users = await uRes.json();
@@ -336,16 +487,28 @@ async function loadAdminPanel() {
             const tdAct = document.createElement('td');
 
             if (u.id !== currentUser.id) {
-                const btn = document.createElement('button');
-                btn.className = `btn btn-sm ${u.is_active ? 'btn-danger' : 'btn-success'}`;
-                btn.textContent = u.is_active ? 'Zablokuj' : 'Odblokuj';
-                btn.addEventListener('click', async () => {
+                const roleBtn = document.createElement('button');
+                roleBtn.className = 'btn btn-outline btn-sm';
+                roleBtn.style.marginRight = '0.4rem';
+                roleBtn.textContent = u.role === 'admin' ? 'Odbierz admina' : 'Nadaj admina';
+                roleBtn.addEventListener('click', async () => {
+                    const r = await apiFetch(`/api/admin/users/${u.id}/role`, { method: 'PATCH' });
+                    const d = await r.json();
+                    showAlert(r.ok ? d.message : d.error, r.ok ? 'success' : 'error');
+                    if (r.ok) loadAdminPanel();
+                });
+
+                const toggleBtn = document.createElement('button');
+                toggleBtn.className = `btn btn-sm ${u.is_active ? 'btn-danger' : 'btn-success'}`;
+                toggleBtn.textContent = u.is_active ? 'Zablokuj' : 'Odblokuj';
+                toggleBtn.addEventListener('click', async () => {
                     const r = await apiFetch(`/api/admin/users/${u.id}/toggle`, { method: 'PATCH' });
                     const d = await r.json();
                     showAlert(r.ok ? d.message : d.error, r.ok ? 'success' : 'error');
                     if (r.ok) loadAdminPanel();
                 });
-                tdAct.appendChild(btn);
+
+                tdAct.append(roleBtn, toggleBtn);
             }
             tr.append(tdId, tdName, tdRole, tdStatus, tdAct);
             tbody.appendChild(tr);
