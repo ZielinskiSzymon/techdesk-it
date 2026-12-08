@@ -1,6 +1,6 @@
 # TechDesk – System Zgłoszeń IT
 
-**Autor:** [Twoje Imię i Nazwisko]
+**Autor:** Szymon Zieliński i Mateusz Ogonek
 
 ## Cel aplikacji
 Aplikacja webowa dla pracowni szkolnej/firmy umożliwiająca zgłaszanie usterek IT, śledzenie ich statusu, komentowanie postępów oraz zamykanie rozwiązanych problemów.
