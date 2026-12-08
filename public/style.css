@@ -10,6 +10,7 @@
     --success: #10b981;
     --danger: #ef4444;
     --amber: #f59e0b;
+    --purple: #a855f7;
 }
 
 * { box-sizing: border-box; font-family: 'Segoe UI', system-ui, sans-serif; }
@@ -33,14 +34,14 @@ body { margin: 0; background: var(--bg); color: var(--text); line-height: 1.5; }
 .topbar h1 { margin: 0; font-size: 1.25rem; letter-spacing: 0.5px; }
 .accent { color: var(--primary); }
 
-.nav-tabs { display: flex; gap: 0.5rem; }
-.nav-btn { background: transparent; color: var(--muted); border: 1px solid transparent; padding: 0.5rem 1rem; border-radius: 6px; cursor: pointer; font-weight: 600; }
+.nav-tabs { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+.nav-btn { background: transparent; color: var(--muted); border: 1px solid transparent; padding: 0.5rem 0.9rem; border-radius: 6px; cursor: pointer; font-weight: 600; }
 .nav-btn.active { background: var(--surface-2); color: #fff; border-color: var(--border); }
 
 .user-bar { display: flex; align-items: center; gap: 0.8rem; }
 .user-pill { background: var(--surface-2); padding: 0.4rem 0.8rem; border-radius: 99px; font-size: 0.85rem; border: 1px solid var(--border); }
 
-.container { max-width: 1050px; margin: 2rem auto; padding: 0 1.2rem; }
+.container { max-width: 1080px; margin: 2rem auto; padding: 0 1.2rem; }
 .auth-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin-top: 2rem; }
 .stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1rem; margin-bottom: 1.5rem; }
 
@@ -102,11 +103,27 @@ textarea { min-height: 85px; resize: vertical; }
 .badge-prio-Niski { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; }
 .badge-cat { background: var(--surface-2); color: var(--muted); }
 
-.actions-row { display: flex; gap: 0.5rem; margin: 0.8rem 0; }
+.actions-row { display: flex; gap: 0.5rem; margin: 0.8rem 0; flex-wrap: wrap; align-items: center; }
 .comments-box { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border); }
 .comment-item { background: var(--bg); border: 1px solid var(--border); padding: 0.65rem 0.9rem; border-radius: 8px; margin-bottom: 0.5rem; font-size: 0.9rem; }
-.comment-form { display: flex; gap: 0.5rem; margin-top: 0.8rem; }
-.comment-form input { margin-bottom: 0; }
+.comment-internal { border-left: 4px solid var(--purple); background: rgba(168, 85, 247, 0.1); }
+.comment-form { display: flex; gap: 0.5rem; margin-top: 0.8rem; align-items: center; flex-wrap: wrap; }
+.comment-form input[type="text"] { margin-bottom: 0; flex: 1; min-width: 200px; }
+.internal-check { display: flex; align-items: center; gap: 0.35rem; font-size: 0.82rem; color: #d8b4fe; margin: 0; cursor: pointer; }
+.internal-check input { width: auto; margin: 0; }
+
+.rating-box { display: flex; align-items: center; gap: 0.4rem; margin-top: 0.6rem; font-size: 0.9rem; }
+.star-btn { background: var(--surface-2); color: var(--amber); border: 1px solid var(--border); padding: 0.25rem 0.55rem; border-radius: 6px; cursor: pointer; font-weight: bold; }
+.star-btn:hover { background: var(--amber); color: #111; }
+.rating-summary strong { font-size: 3rem; color: var(--amber); }
+
+.kb-item { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 1rem 1.2rem; margin-bottom: 0.9rem; }
+.kb-item h3 { margin: 0 0 0.4rem 0; font-size: 1.05rem; }
+
+.bar-row { margin-bottom: 0.7rem; }
+.bar-label { display: flex; justify-content: space-between; font-size: 0.85rem; margin-bottom: 0.25rem; }
+.bar-track { background: var(--bg); height: 10px; border-radius: 99px; overflow: hidden; }
+.bar-fill { background: var(--primary); height: 100%; border-radius: 99px; }
 
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }

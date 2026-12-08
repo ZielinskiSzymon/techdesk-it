@@ -14,8 +14,9 @@
         </div>
         <nav id="nav-tabs" class="nav-tabs hidden">
             <button id="tab-tickets" class="nav-btn active">Zgłoszenia</button>
+            <button id="tab-kb" class="nav-btn">Baza Wiedzy</button>
             <button id="tab-profile" class="nav-btn">Mój Profil</button>
-            <button id="tab-admin" class="nav-btn hidden">Panel Admina & Logi</button>
+            <button id="tab-admin" class="nav-btn hidden">Panel Admina</button>
         </nav>
         <div id="user-bar" class="user-bar hidden">
             <span id="user-info" class="user-pill"></span>
@@ -26,10 +27,11 @@
     <main class="container">
         <div id="alert-box" class="alert hidden"></div>
 
+        <!-- LOGOWANIE / REJESTRACJA -->
         <section id="auth-section" class="auth-grid">
-            <div class="card glass">
+            <div class="card">
                 <h2>Logowanie do systemu</h2>
-                <p class="muted">Dostęp chroniony sesją HTTP-Only, tokenem CSRF oraz limitem prób.</p>
+                <p class="muted">Sesje HTTP-Only, tokeny CSRF oraz ochrona przed Brute-Force.</p>
                 <form id="login-form">
                     <label>Login</label>
                     <input type="text" id="login-username" placeholder="np. admin" required>
@@ -39,7 +41,7 @@
                 </form>
             </div>
 
-            <div class="card glass">
+            <div class="card">
                 <h2>Rejestracja nowego konta</h2>
                 <p class="muted">Pierwsze konto w bazie otrzymuje automatycznie uprawnienia <strong>Administratora</strong>.</p>
                 <form id="register-form">
@@ -52,6 +54,7 @@
             </div>
         </section>
 
+        <!-- ZGŁOSZENIA -->
         <section id="tickets-view" class="hidden">
             <div class="stats-grid">
                 <div class="stat-card"><span class="stat-label">Wszystkie</span><strong id="stat-total">0</strong></div>
@@ -103,6 +106,32 @@
             <div id="tickets-list"></div>
         </section>
 
+        <!-- BAZA WIEDZY -->
+        <section id="kb-view" class="hidden">
+            <div id="kb-admin-box" class="card hidden">
+                <h2>+ Dodaj artykuł do Bazy Wiedzy</h2>
+                <form id="kb-form" class="form-grid">
+                    <input type="text" id="kb-title" placeholder="Tytuł poradnika" required minlength="3">
+                    <select id="kb-category">
+                        <option value="Sieć">Sieć</option>
+                        <option value="Sprzęt">Sprzęt</option>
+                        <option value="Oprogramowanie">Oprogramowanie</option>
+                        <option value="Bezpieczeństwo">Bezpieczeństwo</option>
+                        <option value="Inne">Inne</option>
+                    </select>
+                    <textarea id="kb-content" placeholder="Treść rozwiązania krok po kroku..." required minlength="10" class="span-2"></textarea>
+                    <button type="submit" class="btn btn-primary span-2">Opublikuj artykuł</button>
+                </form>
+            </div>
+
+            <div class="card">
+                <h2>Baza Wiedzy IT (FAQ)</h2>
+                <input type="text" id="kb-search" placeholder="Szukaj rozwiązania w Bazie Wiedzy...">
+                <div id="kb-list"></div>
+            </div>
+        </section>
+
+        <!-- PROFIL -->
         <section id="profile-view" class="hidden">
             <div class="card">
                 <h2>Zmiana hasła</h2>
@@ -117,13 +146,29 @@
             </div>
         </section>
 
+        <!-- PANEL ADMINA -->
         <section id="admin-view" class="hidden">
+            <div class="auth-grid" style="margin-top:0;">
+                <div class="card">
+                    <h2>Zgłoszenia wg kategorii</h2>
+                    <div id="admin-chart"></div>
+                </div>
+                <div class="card">
+                    <h2>Jakość wsparcia (Oceny)</h2>
+                    <p class="muted">Średnia ocen wystawionych przez autorów po zamknięciu zgłoszeń.</p>
+                    <div class="rating-summary">
+                        <strong id="admin-avg-rating">0.0</strong> <span>/ 5.0</span>
+                        <p id="admin-rated-count" class="muted" style="margin-top:0.5rem;">Liczba ocen: 0</p>
+                    </div>
+                </div>
+            </div>
+
             <div class="card">
                 <h2>Zarządzanie użytkownikami</h2>
                 <div class="table-wrap">
                     <table>
                         <thead>
-                            <tr><th>ID</th><th>Login</th><th>Rola</th><th>Status</th><th>Akcja</th></tr>
+                            <tr><th>ID</th><th>Login</th><th>Rola</th><th>Status</th><th>Akcje</th></tr>
                         </thead>
                         <tbody id="admin-users-body"></tbody>
                     </table>
@@ -143,6 +188,7 @@
             </div>
         </section>
 
+        <!-- MODAL EDYCJI -->
         <div id="edit-modal" class="modal hidden">
             <div class="card modal-content">
                 <h2>Edytuj zgłoszenie</h2>
