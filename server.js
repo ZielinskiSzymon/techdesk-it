@@ -10,7 +10,6 @@ const db = require('./database');
 const app = express();
 const PORT = 3000;
 
-// 1. Nagłówki bezpieczeństwa HTTP (CSP, X-Frame-Options, itp.)
 app.use(helmet({
     contentSecurityPolicy: {
         directives: {
@@ -24,7 +23,6 @@ app.use(helmet({
 app.use(express.json({ limit: '100kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
-// 2. Bezpieczne sesje
 app.use(session({
     secret: crypto.randomBytes(32).toString('hex'),
     resave: false,
@@ -36,7 +34,6 @@ app.use(session({
     }
 }));
 
-// 3. Funkcja zapisująca zdarzenia bezpieczeństwa (Audit Log)
 function logAudit(req, action, details, severity = 'INFO', customUser = null) {
     const username = customUser || req.session?.username || 'Anonim';
     const ip = req.ip || req.connection.remoteAddress || 'unknown';
@@ -46,7 +43,6 @@ function logAudit(req, action, details, severity = 'INFO', customUser = null) {
     );
 }
 
-// 4. Ochrona przed Brute-Force na logowaniu i rejestracji
 const authLimiter = rateLimit({
     windowMs: 5 * 60 * 1000,
     max: 10,
@@ -57,7 +53,6 @@ const authLimiter = rateLimit({
     }
 });
 
-// 5. Ochrona przed CSRF
 app.get('/api/csrf-token', (req, res) => {
     if (!req.session.csrfToken) {
         req.session.csrfToken = crypto.randomBytes(24).toString('hex');
@@ -83,7 +78,7 @@ function requireAuth(req, res, next) {
 
 function requireAdmin(req, res, next) {
     if (req.session.role !== 'admin') {
-        logAudit(req, 'ADMIN_DENIED', `Próba dostępu do panelu admina: ${req.path}`, 'CRITICAL');
+        logAudit(req, 'ADMIN_DENIED', `Próba dostępu do funkcji admina: ${req.path}`, 'CRITICAL');
         return res.status(403).json({ error: 'Brak uprawnień administratora.' });
     }
     next();
@@ -113,9 +108,7 @@ app.post('/api/register', authLimiter, verifyCsrf, async (req, res) => {
                 'INSERT INTO users (username, password, role) VALUES (?, ?, ?)',
                 [cleanUser, hashedPassword, role],
                 function (err) {
-                    if (err) {
-                        return res.status(400).json({ error: 'Taki użytkownik już istnieje.' });
-                    }
+                    if (err) return res.status(400).json({ error: 'Taki użytkownik już istnieje.' });
                     logAudit(req, 'REGISTER', `Utworzono konto (${role})`, 'INFO', cleanUser);
                     res.status(201).json({ message: `Konto utworzone (rola: ${role}). Możesz się zalogować.` });
                 }
@@ -177,9 +170,10 @@ app.get('/api/me', (req, res) => {
 // --- ZGŁOSZENIA ---
 app.get('/api/tickets', requireAuth, (req, res) => {
     const sql = `
-        SELECT t.*, u.username AS author
+        SELECT t.*, u.username AS author, a.username AS assignee_name
         FROM tickets t
         JOIN users u ON t.user_id = u.id
+        LEFT JOIN users a ON t.assigned_to = a.id
         ORDER BY
             CASE t.status WHEN 'otwarte' THEN 1 WHEN 'w trakcie' THEN 2 ELSE 3 END,
             t.created_at DESC
@@ -212,104 +206,6 @@ app.post('/api/tickets', requireAuth, verifyCsrf, (req, res) => {
     );
 });
 
-app.patch('/api/tickets/:id/progress', requireAuth, requireAdmin, verifyCsrf, (req, res) => {
-    const ticketId = req.params.id;
-    db.get('SELECT status FROM tickets WHERE id = ?', [ticketId], (err, ticket) => {
-        if (err || !ticket) return res.status(404).json({ error: 'Zgłoszenie nie istnieje.' });
-        if (ticket.status === 'zamknięte') {
-            return res.status(400).json({ error: 'Nie można wznowić zamkniętego zgłoszenia.' });
-        }
-        db.run('UPDATE tickets SET status = "w trakcie" WHERE id = ?', [ticketId], (err) => {
-            if (err) return res.status(500).json({ error: 'Błąd aktualizacji.' });
-            logAudit(req, 'TICKET_PROGRESS', `Zgłoszenie #${ticketId} oznaczone jako w trakcie`, 'INFO');
-            res.json({ message: 'Status zmieniony na "w trakcie".' });
-        });
-    });
-});
-
-app.patch('/api/tickets/:id/close', requireAuth, verifyCsrf, (req, res) => {
-    const ticketId = req.params.id;
-    db.get('SELECT * FROM tickets WHERE id = ?', [ticketId], (err, ticket) => {
-        if (err || !ticket) return res.status(404).json({ error: 'Zgłoszenie nie istnieje.' });
-
-        if (ticket.user_id !== req.session.userId && req.session.role !== 'admin') {
-            logAudit(req, 'IDOR_ATTEMPT', `Próba zamknięcia cudzego zgłoszenia #${ticketId}`, 'CRITICAL');
-            return res.status(403).json({
-                error: 'Brak uprawnień: Tylko autor zgłoszenia lub administrator może je zamknąć.'
-            });
-        }
-        if (ticket.status === 'zamknięte') {
-            return res.status(400).json({ error: 'Zgłoszenie jest już zamknięte.' });
-        }
-
-        db.run('UPDATE tickets SET status = "zamknięte" WHERE id = ?', [ticketId], (err) => {
-            if (err) return res.status(500).json({ error: 'Błąd zamykania zgłoszenia.' });
-            logAudit(req, 'TICKET_CLOSE', `Zamknięto zgłoszenie #${ticketId}`, 'INFO');
-            res.json({ message: 'Zgłoszenie zostało zamknięte.' });
-        });
-    });
-});
-
-// --- KOMENTARZE ---
-app.get('/api/tickets/:id/comments', requireAuth, (req, res) => {
-    const sql = `
-        SELECT c.*, u.username AS author, u.role AS author_role
-        FROM comments c
-        JOIN users u ON c.user_id = u.id
-        WHERE c.ticket_id = ?
-        ORDER BY c.created_at ASC
-    `;
-    db.all(sql, [req.params.id], (err, comments) => {
-        if (err) return res.status(500).json({ error: 'Błąd pobierania komentarzy.' });
-        res.json(comments);
-    });
-});
-
-app.post('/api/tickets/:id/comments', requireAuth, verifyCsrf, (req, res) => {
-    const ticketId = req.params.id;
-    const { content } = req.body;
-
-    if (!content || content.trim().length < 2) {
-        return res.status(400).json({ error: 'Komentarz musi mieć co najmniej 2 znaki.' });
-    }
-
-    db.get('SELECT status FROM tickets WHERE id = ?', [ticketId], (err, ticket) => {
-        if (err || !ticket) return res.status(404).json({ error: 'Zgłoszenie nie istnieje.' });
-
-        if (ticket.status === 'zamknięte') {
-            logAudit(req, 'RULE_VIOLATION', `Próba komentarza w zamkniętym zgłoszeniu #${ticketId}`, 'WARNING');
-            return res.status(400).json({
-                error: 'Operacja odrzucona: Nie można dodać komentarza do zamkniętego zgłoszenia.'
-            });
-        }
-
-        db.run(
-            'INSERT INTO comments (ticket_id, user_id, content) VALUES (?, ?, ?)',
-            [ticketId, req.session.userId, content.trim()],
-            function (err) {
-                if (err) return res.status(500).json({ error: 'Błąd zapisu komentarza.' });
-                logAudit(req, 'COMMENT_ADD', `Dodano komentarz do zgłoszenia #${ticketId}`, 'INFO');
-                res.status(201).json({ id: this.lastID, message: 'Komentarz został dodany.' });
-            }
-        );
-    });
-});
-
-// --- PANEL ADMINISTRATORA ---
-app.get('/api/admin/logs', requireAuth, requireAdmin, (req, res) => {
-    db.all('SELECT * FROM audit_logs ORDER BY id DESC LIMIT 50', [], (err, logs) => {
-        if (err) return res.status(500).json({ error: 'Błąd pobierania logów.' });
-        res.json(logs);
-    });
-});
-
-app.get('/api/admin/users', requireAuth, requireAdmin, (req, res) => {
-    db.all('SELECT id, username, role, is_active, created_at FROM users ORDER BY id ASC', [], (err, users) => {
-        if (err) return res.status(500).json({ error: 'Błąd pobierania użytkowników.' });
-        res.json(users);
-    });
-});
-
 app.patch('/api/tickets/:id', requireAuth, verifyCsrf, (req, res) => {
     const ticketId = req.params.id;
     const { title, description, priority } = req.body;
@@ -322,7 +218,6 @@ app.patch('/api/tickets/:id', requireAuth, verifyCsrf, (req, res) => {
 
     db.get('SELECT * FROM tickets WHERE id = ?', [ticketId], (err, ticket) => {
         if (err || !ticket) return res.status(404).json({ error: 'Zgłoszenie nie istnieje.' });
-
         if (ticket.user_id !== req.session.userId && req.session.role !== 'admin') {
             logAudit(req, 'IDOR_EDIT', `Próba edycji cudzego zgłoszenia #${ticketId}`, 'CRITICAL');
             return res.status(403).json({ error: 'Brak uprawnień do edycji tego zgłoszenia.' });
@@ -343,26 +238,100 @@ app.patch('/api/tickets/:id', requireAuth, verifyCsrf, (req, res) => {
     });
 });
 
-// Eksport zgłoszeń do CSV (z ochroną przed CSV Injection)
+app.patch('/api/tickets/:id/progress', requireAuth, requireAdmin, verifyCsrf, (req, res) => {
+    const ticketId = req.params.id;
+    db.get('SELECT status FROM tickets WHERE id = ?', [ticketId], (err, ticket) => {
+        if (err || !ticket) return res.status(404).json({ error: 'Zgłoszenie nie istnieje.' });
+        if (ticket.status === 'zamknięte') {
+            return res.status(400).json({ error: 'Nie można wznowić zamkniętego zgłoszenia.' });
+        }
+        db.run('UPDATE tickets SET status = "w trakcie", assigned_to = ? WHERE id = ?', [req.session.userId, ticketId], (err) => {
+            if (err) return res.status(500).json({ error: 'Błąd aktualizacji.' });
+            logAudit(req, 'TICKET_PROGRESS', `Zgłoszenie #${ticketId} przyjęte do realizacji`, 'INFO');
+            res.json({ message: 'Zgłoszenie przyjęte (status: w trakcie).' });
+        });
+    });
+});
+
+app.patch('/api/tickets/:id/close', requireAuth, verifyCsrf, (req, res) => {
+    const ticketId = req.params.id;
+    db.get('SELECT * FROM tickets WHERE id = ?', [ticketId], (err, ticket) => {
+        if (err || !ticket) return res.status(404).json({ error: 'Zgłoszenie nie istnieje.' });
+        if (ticket.user_id !== req.session.userId && req.session.role !== 'admin') {
+            logAudit(req, 'IDOR_ATTEMPT', `Próba zamknięcia cudzego zgłoszenia #${ticketId}`, 'CRITICAL');
+            return res.status(403).json({
+                error: 'Brak uprawnień: Tylko autor zgłoszenia lub administrator może je zamknąć.'
+            });
+        }
+        if (ticket.status === 'zamknięte') {
+            return res.status(400).json({ error: 'Zgłoszenie jest już zamknięte.' });
+        }
+
+        db.run('UPDATE tickets SET status = "zamknięte" WHERE id = ?', [ticketId], (err) => {
+            if (err) return res.status(500).json({ error: 'Błąd zamykania zgłoszenia.' });
+            logAudit(req, 'TICKET_CLOSE', `Zamknięto zgłoszenie #${ticketId}`, 'INFO');
+            res.json({ message: 'Zgłoszenie zostało zamknięte.' });
+        });
+    });
+});
+
+// Ocena zamkniętego zgłoszenia (tylko autor, tylko raz, 1-5)
+app.post('/api/tickets/:id/rate', requireAuth, verifyCsrf, (req, res) => {
+    const ticketId = req.params.id;
+    const rating = Number(req.body.rating);
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+        return res.status(400).json({ error: 'Ocena musi być liczbą całkowitą od 1 do 5.' });
+    }
+
+    db.get('SELECT * FROM tickets WHERE id = ?', [ticketId], (err, ticket) => {
+        if (err || !ticket) return res.status(404).json({ error: 'Zgłoszenie nie istnieje.' });
+        if (ticket.user_id !== req.session.userId) {
+            return res.status(403).json({ error: 'Tylko autor zgłoszenia może wystawić ocenę.' });
+        }
+        if (ticket.status !== 'zamknięte') {
+            return res.status(400).json({ error: 'Można ocenić dopiero zamknięte zgłoszenie.' });
+        }
+        if (ticket.rating !== null) {
+            return res.status(400).json({ error: 'To zgłoszenie zostało już ocenione.' });
+        }
+
+        db.run('UPDATE tickets SET rating = ? WHERE id = ?', [rating, ticketId], (err) => {
+            if (err) return res.status(500).json({ error: 'Błąd zapisu oceny.' });
+            logAudit(req, 'TICKET_RATED', `Oceniono zgłoszenie #${ticketId} na ${rating}/5`, 'INFO');
+            res.json({ message: `Dziękujemy za ocenę (${rating}/5)!` });
+        });
+    });
+});
+
+// Usuwanie zgłoszenia (tylko admin)
+app.delete('/api/tickets/:id', requireAuth, requireAdmin, verifyCsrf, (req, res) => {
+    const ticketId = req.params.id;
+    db.run('DELETE FROM comments WHERE ticket_id = ?', [ticketId], () => {
+        db.run('DELETE FROM tickets WHERE id = ?', [ticketId], function (err) {
+            if (err || this.changes === 0) return res.status(404).json({ error: 'Zgłoszenie nie istnieje.' });
+            logAudit(req, 'TICKET_DELETE', `Usunięto zgłoszenie #${ticketId}`, 'WARNING');
+            res.json({ message: `Zgłoszenie #${ticketId} zostało usunięte.` });
+        });
+    });
+});
+
 app.get('/api/tickets/export/csv', requireAuth, (req, res) => {
     const sql = `
-        SELECT t.id, t.title, t.category, t.priority, t.status, u.username AS author, t.created_at
+        SELECT t.id, t.title, t.category, t.priority, t.status, t.rating, u.username AS author, t.created_at
         FROM tickets t
         JOIN users u ON t.user_id = u.id
         ORDER BY t.id DESC
     `;
     db.all(sql, [], (err, rows) => {
         if (err) return res.status(500).json({ error: 'Błąd eksportu CSV.' });
-
         const safeCsv = (val) => {
             let s = String(val ?? '').replace(/"/g, '""');
-            if (/^[=+\-@]/.test(s)) s = "'" + s; // Ochrona przed CSV Formula Injection
+            if (/^[=+\-@]/.test(s)) s = "'" + s;
             return `"${s}"`;
         };
-
-        const header = 'ID;Tytul;Kategoria;Priorytet;Status;Autor;Data\n';
+        const header = 'ID;Tytul;Kategoria;Priorytet;Status;Ocena;Autor;Data\n';
         const body = rows.map(r =>
-            [r.id, r.title, r.category, r.priority, r.status, r.author, r.created_at].map(safeCsv).join(';')
+            [r.id, r.title, r.category, r.priority, r.status, r.rating || '-', r.author, r.created_at].map(safeCsv).join(';')
         ).join('\n');
 
         logAudit(req, 'EXPORT_CSV', `Wyeksportowano ${rows.length} zgłoszeń do CSV`, 'INFO');
@@ -372,7 +341,77 @@ app.get('/api/tickets/export/csv', requireAuth, (req, res) => {
     });
 });
 
-// Zmiana hasła w profilu użytkownika
+// --- KOMENTARZE (Z NOTATKAMI WEWNĘTRZNYMI) ---
+app.get('/api/tickets/:id/comments', requireAuth, (req, res) => {
+    const isAdmin = req.session.role === 'admin';
+    const sql = `
+        SELECT c.*, u.username AS author, u.role AS author_role
+        FROM comments c
+        JOIN users u ON c.user_id = u.id
+        WHERE c.ticket_id = ? ${isAdmin ? '' : 'AND c.is_internal = 0'}
+        ORDER BY c.created_at ASC
+    `;
+    db.all(sql, [req.params.id], (err, comments) => {
+        if (err) return res.status(500).json({ error: 'Błąd pobierania komentarzy.' });
+        res.json(comments);
+    });
+});
+
+app.post('/api/tickets/:id/comments', requireAuth, verifyCsrf, (req, res) => {
+    const ticketId = req.params.id;
+    const { content, isInternal } = req.body;
+    const internalFlag = (isInternal && req.session.role === 'admin') ? 1 : 0;
+
+    if (!content || content.trim().length < 2) {
+        return res.status(400).json({ error: 'Komentarz musi mieć co najmniej 2 znaki.' });
+    }
+
+    db.get('SELECT status FROM tickets WHERE id = ?', [ticketId], (err, ticket) => {
+        if (err || !ticket) return res.status(404).json({ error: 'Zgłoszenie nie istnieje.' });
+        if (ticket.status === 'zamknięte') {
+            logAudit(req, 'RULE_VIOLATION', `Próba komentarza w zamkniętym zgłoszeniu #${ticketId}`, 'WARNING');
+            return res.status(400).json({
+                error: 'Operacja odrzucona: Nie można dodać komentarza do zamkniętego zgłoszenia.'
+            });
+        }
+
+        db.run(
+            'INSERT INTO comments (ticket_id, user_id, content, is_internal) VALUES (?, ?, ?, ?)',
+            [ticketId, req.session.userId, content.trim(), internalFlag],
+            function (err) {
+                if (err) return res.status(500).json({ error: 'Błąd zapisu komentarza.' });
+                logAudit(req, 'COMMENT_ADD', `Dodano ${internalFlag ? 'notatkę wewnętrzną' : 'komentarz'} do #${ticketId}`, 'INFO');
+                res.status(201).json({ id: this.lastID, message: internalFlag ? 'Dodano notatkę wewnętrzną.' : 'Komentarz został dodany.' });
+            }
+        );
+    });
+});
+
+// --- BAZA WIEDZY (FAQ) ---
+app.get('/api/kb', requireAuth, (req, res) => {
+    db.all('SELECT * FROM kb_articles ORDER BY id DESC', [], (err, articles) => {
+        if (err) return res.status(500).json({ error: 'Błąd pobierania Bazy Wiedzy.' });
+        res.json(articles);
+    });
+});
+
+app.post('/api/kb', requireAuth, requireAdmin, verifyCsrf, (req, res) => {
+    const { title, category, content } = req.body;
+    if (!title || title.trim().length < 3 || !content || content.trim().length < 10) {
+        return res.status(400).json({ error: 'Tytuł (min. 3 znaki) i treść (min. 10 znaków) są wymagane.' });
+    }
+    db.run(
+        'INSERT INTO kb_articles (title, category, content, author) VALUES (?, ?, ?, ?)',
+        [title.trim(), category || 'Inne', content.trim(), req.session.username],
+        function (err) {
+            if (err) return res.status(500).json({ error: 'Błąd zapisu artykułu.' });
+            logAudit(req, 'KB_CREATE', `Dodano artykuł KB #${this.lastID}`, 'INFO');
+            res.status(201).json({ message: 'Artykuł dodany do Bazy Wiedzy.' });
+        }
+    );
+});
+
+// --- PROFIL ---
 app.patch('/api/profile/password', requireAuth, verifyCsrf, (req, res) => {
     const { currentPassword, newPassword } = req.body;
     const strongPass = /^(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?]).{8,}$/;
@@ -385,7 +424,6 @@ app.patch('/api/profile/password', requireAuth, verifyCsrf, (req, res) => {
 
     db.get('SELECT password FROM users WHERE id = ?', [req.session.userId], async (err, user) => {
         if (err || !user) return res.status(404).json({ error: 'Użytkownik nie istnieje.' });
-
         const match = await bcrypt.compare(currentPassword, user.password);
         if (!match) {
             logAudit(req, 'PASS_CHANGE_FAIL', 'Błędne obecne hasło przy próbie zmiany', 'WARNING');
@@ -397,6 +435,63 @@ app.patch('/api/profile/password', requireAuth, verifyCsrf, (req, res) => {
             if (err) return res.status(500).json({ error: 'Błąd zapisu nowego hasła.' });
             logAudit(req, 'PASS_CHANGED', 'Użytkownik zmienił hasło', 'INFO');
             res.json({ message: 'Hasło zostało zmienione pomyślnie.' });
+        });
+    });
+});
+
+// --- PANEL ADMINISTRATORA I ANALITYKA ---
+app.get('/api/admin/stats', requireAuth, requireAdmin, (req, res) => {
+    db.all('SELECT category, COUNT(*) as count FROM tickets GROUP BY category', [], (err, byCategory) => {
+        db.get('SELECT AVG(rating) as avgRating, COUNT(rating) as ratedCount FROM tickets WHERE rating IS NOT NULL', [], (err2, ratings) => {
+            res.json({
+                byCategory: byCategory || [],
+                avgRating: ratings && ratings.avgRating ? Number(ratings.avgRating.toFixed(2)) : 0,
+                ratedCount: ratings ? ratings.ratedCount : 0
+            });
+        });
+    });
+});
+
+app.get('/api/admin/logs', requireAuth, requireAdmin, (req, res) => {
+    db.all('SELECT * FROM audit_logs ORDER BY id DESC LIMIT 50', [], (err, logs) => {
+        if (err) return res.status(500).json({ error: 'Błąd pobierania logów.' });
+        res.json(logs);
+    });
+});
+
+app.get('/api/admin/users', requireAuth, requireAdmin, (req, res) => {
+    db.all('SELECT id, username, role, is_active, created_at FROM users ORDER BY id ASC', [], (err, users) => {
+        if (err) return res.status(500).json({ error: 'Błąd pobierania użytkowników.' });
+        res.json(users);
+    });
+});
+
+app.patch('/api/admin/users/:id/toggle', requireAuth, requireAdmin, verifyCsrf, (req, res) => {
+    const targetId = Number(req.params.id);
+    if (targetId === req.session.userId) return res.status(400).json({ error: 'Nie możesz zablokować własnego konta.' });
+
+    db.get('SELECT username, is_active FROM users WHERE id = ?', [targetId], (err, user) => {
+        if (err || !user) return res.status(404).json({ error: 'Użytkownik nie istnieje.' });
+        const newState = user.is_active ? 0 : 1;
+        db.run('UPDATE users SET is_active = ? WHERE id = ?', [newState, targetId], (err) => {
+            if (err) return res.status(500).json({ error: 'Błąd aktualizacji.' });
+            logAudit(req, 'USER_TOGGLE', `${newState ? 'Odblokowano' : 'Zablokowano'} konto ${user.username}`, 'WARNING');
+            res.json({ message: `Konto ${user.username} zostało ${newState ? 'odblokowane' : 'zablokowane'}.` });
+        });
+    });
+});
+
+app.patch('/api/admin/users/:id/role', requireAuth, requireAdmin, verifyCsrf, (req, res) => {
+    const targetId = Number(req.params.id);
+    if (targetId === req.session.userId) return res.status(400).json({ error: 'Nie możesz zmienić własnej roli.' });
+
+    db.get('SELECT username, role FROM users WHERE id = ?', [targetId], (err, user) => {
+        if (err || !user) return res.status(404).json({ error: 'Użytkownik nie istnieje.' });
+        const newRole = user.role === 'admin' ? 'user' : 'admin';
+        db.run('UPDATE users SET role = ? WHERE id = ?', [newRole, targetId], (err) => {
+            if (err) return res.status(500).json({ error: 'Błąd zmiany roli.' });
+            logAudit(req, 'ROLE_CHANGE', `Zmieniono rolę ${user.username} na ${newRole}`, 'WARNING');
+            res.json({ message: `Zmieniono rolę użytkownika ${user.username} na ${newRole}.` });
         });
     });
 });
