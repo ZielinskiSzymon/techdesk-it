@@ -114,7 +114,6 @@ async function loadTickets() {
 
         card.append(h3, meta, desc);
 
-        // Przycisk zamykania (widoczny dla autora lub admina, gdy zgłoszenie jest otwarte)
         if (t.status === 'otwarte' && (currentUser.id === t.user_id || currentUser.role === 'admin')) {
             const closeBtn = document.createElement('button');
             closeBtn.className = 'btn-danger';
@@ -123,7 +122,6 @@ async function loadTickets() {
             card.appendChild(closeBtn);
         }
 
-        // Sekcja komentarzy
         const commentsBox = document.createElement('div');
         commentsBox.className = 'comments-box';
 
@@ -133,11 +131,10 @@ async function loadTickets() {
         comments.forEach(c => {
             const item = document.createElement('div');
             item.className = 'comment-item';
-            item.textContent = `${c.author}: ${c.content}`; // Ochrona XSS
+            item.textContent = `${c.author}: ${c.content}`;
             commentsBox.appendChild(item);
         });
 
-        // Formularz dodawania komentarza (dostępny też dla zamkniętych, żeby przetestować regułę serwerową)
         const form = document.createElement('form');
         form.style.marginTop = '0.8rem';
         const input = document.createElement('input');
