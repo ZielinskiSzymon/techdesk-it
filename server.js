@@ -43,6 +43,18 @@ function logAudit(req, action, details, severity = 'INFO', customUser = null) {
     );
 }
 
+function notifyUser(userId, message) {
+    if (!userId) return;
+    db.run('INSERT INTO notifications (user_id, message) VALUES (?, ?)', [userId, message]);
+}
+
+function calculateSla(priority) {
+    const hoursMap = { Krytyczny: 2, Wysoki: 8, Średni: 24, Niski: 72 };
+    const hours = hoursMap[priority] || 24;
+    const due = new Date(Date.now() + hours * 3600 * 1000);
+    return due.toISOString();
+}
+
 const authLimiter = rateLimit({
     windowMs: 5 * 60 * 1000,
     max: 10,
@@ -110,6 +122,7 @@ app.post('/api/register', authLimiter, verifyCsrf, async (req, res) => {
                 function (err) {
                     if (err) return res.status(400).json({ error: 'Taki użytkownik już istnieje.' });
                     logAudit(req, 'REGISTER', `Utworzono konto (${role})`, 'INFO', cleanUser);
+                    notifyUser(this.lastID, `Witaj w TechDesk Pro! Twoje konto ma rolę: ${role}.`);
                     res.status(201).json({ message: `Konto utworzone (rola: ${role}). Możesz się zalogować.` });
                 }
             );
@@ -167,13 +180,68 @@ app.get('/api/me', (req, res) => {
     });
 });
 
+// --- POWIADOMIENIA ---
+app.get('/api/notifications', requireAuth, (req, res) => {
+    db.all(
+        'SELECT * FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT 20',
+        [req.session.userId],
+        (err, rows) => {
+            if (err) return res.status(500).json({ error: 'Błąd pobierania powiadomień.' });
+            res.json(rows);
+        }
+    );
+});
+
+app.patch('/api/notifications/read-all', requireAuth, verifyCsrf, (req, res) => {
+    db.run('UPDATE notifications SET is_read = 1 WHERE user_id = ?', [req.session.userId], (err) => {
+        if (err) return res.status(500).json({ error: 'Błąd aktualizacji powiadomień.' });
+        res.json({ message: 'Powiadomienia oznaczone jako przeczytane.' });
+    });
+});
+
+// --- INWENTARZ SPRZĘTU (CMDB) ---
+app.get('/api/assets', requireAuth, (req, res) => {
+    db.all('SELECT * FROM assets ORDER BY id DESC', [], (err, rows) => {
+        if (err) return res.status(500).json({ error: 'Błąd pobierania sprzętu.' });
+        res.json(rows);
+    });
+});
+
+app.post('/api/assets', requireAuth, requireAdmin, verifyCsrf, (req, res) => {
+    const { name, type, serial_number, location, status } = req.body;
+    if (!name || !serial_number || !location) {
+        return res.status(400).json({ error: 'Nazwa, numer seryjny i lokalizacja są wymagane.' });
+    }
+    db.run(
+        'INSERT INTO assets (name, type, serial_number, location, status) VALUES (?, ?, ?, ?, ?)',
+        [name.trim(), type || 'Komputer', serial_number.trim(), location.trim(), status || 'Sprawny'],
+        function (err) {
+            if (err) return res.status(400).json({ error: 'Urządzenie o takim numerze seryjnym już istnieje.' });
+            logAudit(req, 'ASSET_CREATE', `Dodano sprzęt ${name.trim()} (${serial_number.trim()})`, 'INFO');
+            res.status(201).json({ id: this.lastID, message: 'Urządzenie dodane do inwentarza CMDB.' });
+        }
+    );
+});
+
+app.patch('/api/assets/:id/status', requireAuth, requireAdmin, verifyCsrf, (req, res) => {
+    const validStatuses = ['Sprawny', 'W serwisie', 'Wycofany'];
+    const newStatus = validStatuses.includes(req.body.status) ? req.body.status : 'Sprawny';
+    db.run('UPDATE assets SET status = ? WHERE id = ?', [newStatus, req.params.id], function (err) {
+        if (err || this.changes === 0) return res.status(404).json({ error: 'Urządzenie nie istnieje.' });
+        logAudit(req, 'ASSET_STATUS', `Zmieniono status sprzętu #${req.params.id} na ${newStatus}`, 'INFO');
+        res.json({ message: `Status urządzenia zmieniony na: ${newStatus}.` });
+    });
+});
+
 // --- ZGŁOSZENIA ---
 app.get('/api/tickets', requireAuth, (req, res) => {
     const sql = `
-        SELECT t.*, u.username AS author, a.username AS assignee_name
+        SELECT t.*, u.username AS author, a.username AS assignee_name,
+               ast.name AS asset_name, ast.serial_number AS asset_serial
         FROM tickets t
         JOIN users u ON t.user_id = u.id
         LEFT JOIN users a ON t.assigned_to = a.id
+        LEFT JOIN assets ast ON t.asset_id = ast.id
         ORDER BY
             CASE t.status WHEN 'otwarte' THEN 1 WHEN 'w trakcie' THEN 2 ELSE 3 END,
             t.created_at DESC
@@ -185,7 +253,7 @@ app.get('/api/tickets', requireAuth, (req, res) => {
 });
 
 app.post('/api/tickets', requireAuth, verifyCsrf, (req, res) => {
-    const { title, description, category, priority } = req.body;
+    const { title, description, category, priority, asset_id } = req.body;
     const validCategories = ['Sprzęt', 'Sieć', 'Oprogramowanie', 'Bezpieczeństwo', 'Inne'];
     const validPriorities = ['Niski', 'Średni', 'Wysoki', 'Krytyczny'];
 
@@ -194,14 +262,27 @@ app.post('/api/tickets', requireAuth, verifyCsrf, (req, res) => {
     }
     const cat = validCategories.includes(category) ? category : 'Oprogramowanie';
     const prio = validPriorities.includes(priority) ? priority : 'Średni';
+    const assetIdVal = asset_id ? Number(asset_id) : null;
+    const slaDue = calculateSla(prio);
 
     db.run(
-        'INSERT INTO tickets (user_id, title, description, category, priority) VALUES (?, ?, ?, ?, ?)',
-        [req.session.userId, title.trim(), description.trim(), cat, prio],
+        'INSERT INTO tickets (user_id, asset_id, title, description, category, priority, sla_due_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [req.session.userId, assetIdVal, title.trim(), description.trim(), cat, prio, slaDue],
         function (err) {
             if (err) return res.status(500).json({ error: 'Błąd zapisu zgłoszenia.' });
-            logAudit(req, 'TICKET_CREATE', `Dodano zgłoszenie #${this.lastID} [${prio}]`, 'INFO');
-            res.status(201).json({ id: this.lastID, message: 'Zgłoszenie dodane pomyślnie.' });
+            const newId = this.lastID;
+            logAudit(req, 'TICKET_CREATE', `Dodano zgłoszenie #${newId} [${prio}]`, 'INFO');
+
+            if (prio === 'Krytyczny') {
+                db.all('SELECT id FROM users WHERE role = "admin"', [], (e, admins) => {
+                    (admins || []).forEach(adm => {
+                        if (adm.id !== req.session.userId) {
+                            notifyUser(adm.id, `ALARM SLA (2h): Nowe zgłoszenie KRYTYCZNE #${newId} (${title.trim()})`);
+                        }
+                    });
+                });
+            }
+            res.status(201).json({ id: newId, message: 'Zgłoszenie dodane pomyślnie.' });
         }
     );
 });
@@ -227,8 +308,8 @@ app.patch('/api/tickets/:id', requireAuth, verifyCsrf, (req, res) => {
         }
 
         db.run(
-            'UPDATE tickets SET title = ?, description = ?, priority = ? WHERE id = ?',
-            [title.trim(), description.trim(), prio, ticketId],
+            'UPDATE tickets SET title = ?, description = ?, priority = ?, sla_due_at = ? WHERE id = ?',
+            [title.trim(), description.trim(), prio, calculateSla(prio), ticketId],
             (err) => {
                 if (err) return res.status(500).json({ error: 'Błąd aktualizacji zgłoszenia.' });
                 logAudit(req, 'TICKET_EDIT', `Edytowano zgłoszenie #${ticketId}`, 'INFO');
@@ -240,7 +321,7 @@ app.patch('/api/tickets/:id', requireAuth, verifyCsrf, (req, res) => {
 
 app.patch('/api/tickets/:id/progress', requireAuth, requireAdmin, verifyCsrf, (req, res) => {
     const ticketId = req.params.id;
-    db.get('SELECT status FROM tickets WHERE id = ?', [ticketId], (err, ticket) => {
+    db.get('SELECT * FROM tickets WHERE id = ?', [ticketId], (err, ticket) => {
         if (err || !ticket) return res.status(404).json({ error: 'Zgłoszenie nie istnieje.' });
         if (ticket.status === 'zamknięte') {
             return res.status(400).json({ error: 'Nie można wznowić zamkniętego zgłoszenia.' });
@@ -248,6 +329,9 @@ app.patch('/api/tickets/:id/progress', requireAuth, requireAdmin, verifyCsrf, (r
         db.run('UPDATE tickets SET status = "w trakcie", assigned_to = ? WHERE id = ?', [req.session.userId, ticketId], (err) => {
             if (err) return res.status(500).json({ error: 'Błąd aktualizacji.' });
             logAudit(req, 'TICKET_PROGRESS', `Zgłoszenie #${ticketId} przyjęte do realizacji`, 'INFO');
+            if (ticket.user_id !== req.session.userId) {
+                notifyUser(ticket.user_id, `Twoje zgłoszenie #${ticketId} zostało przyjęte do realizacji przez ${req.session.username}.`);
+            }
             res.json({ message: 'Zgłoszenie przyjęte (status: w trakcie).' });
         });
     });
@@ -270,12 +354,14 @@ app.patch('/api/tickets/:id/close', requireAuth, verifyCsrf, (req, res) => {
         db.run('UPDATE tickets SET status = "zamknięte" WHERE id = ?', [ticketId], (err) => {
             if (err) return res.status(500).json({ error: 'Błąd zamykania zgłoszenia.' });
             logAudit(req, 'TICKET_CLOSE', `Zamknięto zgłoszenie #${ticketId}`, 'INFO');
+            if (ticket.user_id !== req.session.userId) {
+                notifyUser(ticket.user_id, `Twoje zgłoszenie #${ticketId} zostało zamknięte. Możesz wystawić ocenę (1-5).`);
+            }
             res.json({ message: 'Zgłoszenie zostało zamknięte.' });
         });
     });
 });
 
-// Ocena zamkniętego zgłoszenia (tylko autor, tylko raz, 1-5)
 app.post('/api/tickets/:id/rate', requireAuth, verifyCsrf, (req, res) => {
     const ticketId = req.params.id;
     const rating = Number(req.body.rating);
@@ -303,7 +389,6 @@ app.post('/api/tickets/:id/rate', requireAuth, verifyCsrf, (req, res) => {
     });
 });
 
-// Usuwanie zgłoszenia (tylko admin)
 app.delete('/api/tickets/:id', requireAuth, requireAdmin, verifyCsrf, (req, res) => {
     const ticketId = req.params.id;
     db.run('DELETE FROM comments WHERE ticket_id = ?', [ticketId], () => {
@@ -341,7 +426,7 @@ app.get('/api/tickets/export/csv', requireAuth, (req, res) => {
     });
 });
 
-// --- KOMENTARZE (Z NOTATKAMI WEWNĘTRZNYMI) ---
+// --- KOMENTARZE ---
 app.get('/api/tickets/:id/comments', requireAuth, (req, res) => {
     const isAdmin = req.session.role === 'admin';
     const sql = `
@@ -366,7 +451,7 @@ app.post('/api/tickets/:id/comments', requireAuth, verifyCsrf, (req, res) => {
         return res.status(400).json({ error: 'Komentarz musi mieć co najmniej 2 znaki.' });
     }
 
-    db.get('SELECT status FROM tickets WHERE id = ?', [ticketId], (err, ticket) => {
+    db.get('SELECT * FROM tickets WHERE id = ?', [ticketId], (err, ticket) => {
         if (err || !ticket) return res.status(404).json({ error: 'Zgłoszenie nie istnieje.' });
         if (ticket.status === 'zamknięte') {
             logAudit(req, 'RULE_VIOLATION', `Próba komentarza w zamkniętym zgłoszeniu #${ticketId}`, 'WARNING');
@@ -381,6 +466,9 @@ app.post('/api/tickets/:id/comments', requireAuth, verifyCsrf, (req, res) => {
             function (err) {
                 if (err) return res.status(500).json({ error: 'Błąd zapisu komentarza.' });
                 logAudit(req, 'COMMENT_ADD', `Dodano ${internalFlag ? 'notatkę wewnętrzną' : 'komentarz'} do #${ticketId}`, 'INFO');
+                if (!internalFlag && ticket.user_id !== req.session.userId) {
+                    notifyUser(ticket.user_id, `Nowy komentarz od ${req.session.username} w zgłoszeniu #${ticketId}.`);
+                }
                 res.status(201).json({ id: this.lastID, message: internalFlag ? 'Dodano notatkę wewnętrzną.' : 'Komentarz został dodany.' });
             }
         );
@@ -439,7 +527,7 @@ app.patch('/api/profile/password', requireAuth, verifyCsrf, (req, res) => {
     });
 });
 
-// --- PANEL ADMINISTRATORA I ANALITYKA ---
+// --- PANEL ADMINISTRATORA ---
 app.get('/api/admin/stats', requireAuth, requireAdmin, (req, res) => {
     db.all('SELECT category, COUNT(*) as count FROM tickets GROUP BY category', [], (err, byCategory) => {
         db.get('SELECT AVG(rating) as avgRating, COUNT(rating) as ratedCount FROM tickets WHERE rating IS NOT NULL', [], (err2, ratings) => {
@@ -456,6 +544,16 @@ app.get('/api/admin/logs', requireAuth, requireAdmin, (req, res) => {
     db.all('SELECT * FROM audit_logs ORDER BY id DESC LIMIT 50', [], (err, logs) => {
         if (err) return res.status(500).json({ error: 'Błąd pobierania logów.' });
         res.json(logs);
+    });
+});
+
+app.get('/api/admin/logs/export', requireAuth, requireAdmin, (req, res) => {
+    db.all('SELECT * FROM audit_logs ORDER BY id DESC', [], (err, logs) => {
+        if (err) return res.status(500).json({ error: 'Błąd eksportu logów.' });
+        logAudit(req, 'EXPORT_LOGS', `Wyeksportowano ${logs.length} wpisów Audit Log (JSON)`, 'INFO');
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Disposition', 'attachment; filename="techdesk-audit-logs.json"');
+        res.send(JSON.stringify(logs, null, 2));
     });
 });
 
@@ -496,4 +594,4 @@ app.patch('/api/admin/users/:id/role', requireAuth, requireAdmin, verifyCsrf, (r
     });
 });
 
-app.listen(PORT, () => console.log(`TechDesk Pro działa na http://localhost:${PORT}`));
+app.listen(PORT, () => console.log(`TechDesk Pro v3 działa na http://localhost:${PORT}`));
