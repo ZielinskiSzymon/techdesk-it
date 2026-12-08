@@ -13,19 +13,32 @@ db.serialize(() => {
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )`);
 
+    db.run(`CREATE TABLE IF NOT EXISTS assets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        type TEXT NOT NULL,
+        serial_number TEXT UNIQUE NOT NULL,
+        location TEXT NOT NULL,
+        status TEXT DEFAULT 'Sprawny',
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )`);
+
     db.run(`CREATE TABLE IF NOT EXISTS tickets (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id INTEGER NOT NULL,
         assigned_to INTEGER DEFAULT NULL,
+        asset_id INTEGER DEFAULT NULL,
         title TEXT NOT NULL,
         description TEXT NOT NULL,
         category TEXT DEFAULT 'Oprogramowanie',
         priority TEXT DEFAULT 'Średni',
         status TEXT DEFAULT 'otwarte',
         rating INTEGER DEFAULT NULL,
+        sla_due_at DATETIME DEFAULT NULL,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (user_id) REFERENCES users(id),
-        FOREIGN KEY (assigned_to) REFERENCES users(id)
+        FOREIGN KEY (assigned_to) REFERENCES users(id),
+        FOREIGN KEY (asset_id) REFERENCES assets(id)
     )`);
 
     db.run(`CREATE TABLE IF NOT EXISTS comments (
@@ -36,6 +49,15 @@ db.serialize(() => {
         is_internal INTEGER DEFAULT 0,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (ticket_id) REFERENCES tickets(id),
+        FOREIGN KEY (user_id) REFERENCES users(id)
+    )`);
+
+    db.run(`CREATE TABLE IF NOT EXISTS notifications (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        message TEXT NOT NULL,
+        is_read INTEGER DEFAULT 0,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (user_id) REFERENCES users(id)
     )`);
 
@@ -58,7 +80,19 @@ db.serialize(() => {
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )`);
 
-    // Startowe artykuły w Bazie Wiedzy (jeśli tabela jest pusta)
+    // Startowy sprzęt CMDB
+    db.get('SELECT COUNT(*) as count FROM assets', (err, row) => {
+        if (row && row.count === 0) {
+            const stmt = db.prepare('INSERT INTO assets (name, type, serial_number, location, status) VALUES (?, ?, ?, ?, ?)');
+            stmt.run('Switch Cisco Catalyst 2960', 'Sieć', 'CSC-2960-001', 'Sala 14 (Szafa RACK)', 'Sprawny');
+            stmt.run('Stacja robocza PC-01', 'Komputer', 'DELL-OPT-7090-01', 'Sala 12', 'Sprawny');
+            stmt.run('Projektor Epson EB-X49', 'Projektor', 'EPS-X49-2026', 'Sala 21', 'W serwisie');
+            stmt.run('Router Mikrotik RB4011', 'Sieć', 'MKT-4011-MAIN', 'Serwerownia', 'Sprawny');
+            stmt.finalize();
+        }
+    });
+
+    // Startowe artykuły w Bazie Wiedzy
     db.get('SELECT COUNT(*) as count FROM kb_articles', (err, row) => {
         if (row && row.count === 0) {
             const stmt = db.prepare('INSERT INTO kb_articles (title, category, content, author) VALUES (?, ?, ?, ?)');
