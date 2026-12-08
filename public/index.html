@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TechDesk – System Zgłoszeń IT</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <header>
+        <h1>TechDesk IT</h1>
+        <div id="user-bar" class="hidden">
+            <span id="user-info"></span>
+            <button id="logout-btn" class="btn-secondary">Wyloguj</button>
+        </div>
+    </header>
+
+    <main>
+        <div id="alert-box" class="alert hidden"></div>
+
+        <section id="auth-section" class="card-grid">
+            <div class="card">
+                <h2>Logowanie</h2>
+                <form id="login-form">
+                    <input type="text" id="login-username" placeholder="Nazwa użytkownika" required minlength="3">
+                    <input type="password" id="login-password" placeholder="Hasło" required minlength="6">
+                    <button type="submit">Zaloguj się</button>
+                </form>
+            </div>
+            <div class="card">
+                <h2>Rejestracja</h2>
+                <form id="register-form">
+                    <input type="text" id="reg-username" placeholder="Nowa nazwa użytkownika (min. 3 znaki)" required minlength="3">
+                    <input type="password" id="reg-password" placeholder="Hasło (min. 6 znaków)" required minlength="6">
+                    <button type="submit">Załóż konto</button>
+                </form>
+            </div>
+        </section>
+
+        <section id="app-section" class="hidden">
+            <div class="card">
+                <h2>Nowe zgłoszenie IT</h2>
+                <form id="ticket-form">
+                    <input type="text" id="ticket-title" placeholder="Temat usterki (np. Brak internetu w sali 12)" required minlength="3">
+                    <textarea id="ticket-desc" placeholder="Szczegółowy opis problemu..." required minlength="5"></textarea>
+                    <button type="submit">Dodaj zgłoszenie</button>
+                </form>
+            </div>
+
+            <h2>Lista zgłoszeń</h2>
+            <div id="tickets-list"></div>
+        </section>
+    </main>
+
+    <script src="app.js"></script>
+</body>
+</html>
