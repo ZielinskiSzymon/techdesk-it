@@ -17,7 +17,6 @@ app.use(session({
     cookie: { httpOnly: true, maxAge: 3600000 }
 }));
 
-// Middleware blokujący dostęp niezalogowanym
 function requireAuth(req, res, next) {
     if (!req.session.userId) {
         return res.status(401).json({ error: 'Brak dostępu. Zaloguj się, aby kontynuować.' });
@@ -26,7 +25,6 @@ function requireAuth(req, res, next) {
 }
 
 // --- AUTORYZACJA ---
-
 app.post('/api/register', async (req, res) => {
     const { username, password } = req.body;
 
@@ -39,7 +37,6 @@ app.post('/api/register', async (req, res) => {
 
     try {
         const hashedPassword = await bcrypt.hash(password, 10);
-        // Pierwszy użytkownik w bazie dostaje rolę admina, kolejni 'user'
         db.get('SELECT COUNT(*) as count FROM users', (err, row) => {
             const role = row && row.count === 0 ? 'admin' : 'user';
             db.run(
@@ -94,8 +91,7 @@ app.get('/api/me', (req, res) => {
     });
 });
 
-// --- PODSTAWOWE FUNKCJE (ETAP III) ---
-
+// --- ZGŁOSZENIA (ETAP III) ---
 app.get('/api/tickets', requireAuth, (req, res) => {
     const sql = `
         SELECT t.*, u.username AS author
@@ -125,15 +121,14 @@ app.post('/api/tickets', requireAuth, (req, res) => {
     );
 });
 
-
-// Pobieranie komentarzy do zgłoszenia
+// --- KOMENTARZE I ZAMYKANIE (ETAP IV) ---
 app.get('/api/tickets/:id/comments', requireAuth, (req, res) => {
     const sql = `
-    SELECT c.*, u.username AS author
-    FROM comments c
-    JOIN users u ON c.user_id = u.id
-    WHERE c.ticket_id = ?
-    ORDER BY c.created_at ASC
+        SELECT c.*, u.username AS author
+        FROM comments c
+        JOIN users u ON c.user_id = u.id
+        WHERE c.ticket_id = ?
+        ORDER BY c.created_at ASC
     `;
     db.all(sql, [req.params.id], (err, comments) => {
         if (err) return res.status(500).json({ error: 'Błąd pobierania komentarzy.' });
@@ -141,26 +136,24 @@ app.get('/api/tickets/:id/comments', requireAuth, (req, res) => {
     });
 });
 
-// Funkcja 1: Dodawanie komentarza + REGUŁA BIZNESOWA
 app.post('/api/tickets/:id/comments', requireAuth, (req, res) => {
     const ticketId = req.params.id;
     const { content } = req.body;
-    
+
     if (!content || content.trim().length < 2) {
         return res.status(400).json({ error: 'Komentarz musi mieć co najmniej 2 znaki.' });
     }
-    
+
     db.get('SELECT status FROM tickets WHERE id = ?', [ticketId], (err, ticket) => {
         if (err || !ticket) {
             return res.status(404).json({ error: 'Zgłoszenie nie istnieje.' });
         }
-        // REGUŁA: Do zamkniętego zgłoszenia nie można dodać komentarza
         if (ticket.status === 'zamknięte') {
             return res.status(400).json({
                 error: 'Operacja odrzucona: Nie można dodać komentarza do zamkniętego zgłoszenia.'
             });
         }
-        
+
         db.run(
             'INSERT INTO comments (ticket_id, user_id, content) VALUES (?, ?, ?)',
             [ticketId, req.session.userId, content.trim()],
@@ -172,15 +165,13 @@ app.post('/api/tickets/:id/comments', requireAuth, (req, res) => {
     });
 });
 
-// Funkcja 2: Zamykanie zgłoszenia + KONTROLA UPRAWNIEŃ (ochrona IDOR)
 app.patch('/api/tickets/:id/close', requireAuth, (req, res) => {
     const ticketId = req.params.id;
-    
+
     db.get('SELECT * FROM tickets WHERE id = ?', [ticketId], (err, ticket) => {
         if (err || !ticket) {
             return res.status(404).json({ error: 'Zgłoszenie nie istnieje.' });
         }
-        // UPRAWNIENIA: Tylko autor lub admin może zamknąć zgłoszenie
         if (ticket.user_id !== req.session.userId && req.session.role !== 'admin') {
             return res.status(403).json({
                 error: 'Brak uprawnień: Tylko autor zgłoszenia lub administrator może je zamknąć.'
@@ -189,7 +180,7 @@ app.patch('/api/tickets/:id/close', requireAuth, (req, res) => {
         if (ticket.status === 'zamknięte') {
             return res.status(400).json({ error: 'Zgłoszenie jest już zamknięte.' });
         }
-        
+
         db.run('UPDATE tickets SET status = "zamknięte" WHERE id = ?', [ticketId], (err) => {
             if (err) return res.status(500).json({ error: 'Błąd aktualizacji statusu.' });
             res.json({ message: 'Zgłoszenie zostało zamknięte.' });
