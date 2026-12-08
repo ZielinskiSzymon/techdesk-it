@@ -3,53 +3,169 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>TechDesk – System Zgłoszeń IT</title>
+    <title>TechDesk Pro – System Zgłoszeń IT</title>
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
-    <header>
-        <h1>TechDesk IT</h1>
-        <div id="user-bar" class="hidden">
-            <span id="user-info"></span>
-            <button id="logout-btn" class="btn-secondary">Wyloguj</button>
+    <header class="topbar">
+        <div class="brand">
+            <span class="brand-dot"></span>
+            <h1>TechDesk <span class="accent">PRO</span></h1>
+        </div>
+        <nav id="nav-tabs" class="nav-tabs hidden">
+            <button id="tab-tickets" class="nav-btn active">Zgłoszenia</button>
+            <button id="tab-profile" class="nav-btn">Mój Profil</button>
+            <button id="tab-admin" class="nav-btn hidden">Panel Admina & Logi</button>
+        </nav>
+        <div id="user-bar" class="user-bar hidden">
+            <span id="user-info" class="user-pill"></span>
+            <button id="logout-btn" class="btn btn-outline">Wyloguj</button>
         </div>
     </header>
 
-    <main>
+    <main class="container">
         <div id="alert-box" class="alert hidden"></div>
 
-        <section id="auth-section" class="card-grid">
-            <div class="card">
-                <h2>Logowanie</h2>
+        <section id="auth-section" class="auth-grid">
+            <div class="card glass">
+                <h2>Logowanie do systemu</h2>
+                <p class="muted">Dostęp chroniony sesją HTTP-Only, tokenem CSRF oraz limitem prób.</p>
                 <form id="login-form">
-                    <input type="text" id="login-username" placeholder="Nazwa użytkownika" required minlength="3">
-                    <input type="password" id="login-password" placeholder="Hasło" required minlength="6">
-                    <button type="submit">Zaloguj się</button>
+                    <label>Login</label>
+                    <input type="text" id="login-username" placeholder="np. admin" required>
+                    <label>Hasło</label>
+                    <input type="password" id="login-password" placeholder="••••••••" required>
+                    <button type="submit" class="btn btn-primary full">Zaloguj się</button>
                 </form>
             </div>
-            <div class="card">
-                <h2>Rejestracja</h2>
+
+            <div class="card glass">
+                <h2>Rejestracja nowego konta</h2>
+                <p class="muted">Pierwsze konto w bazie otrzymuje automatycznie uprawnienia <strong>Administratora</strong>.</p>
                 <form id="register-form">
-                    <input type="text" id="reg-username" placeholder="Nowa nazwa użytkownika (min. 3 znaki)" required minlength="3">
-                    <input type="password" id="reg-password" placeholder="Hasło (min. 6 znaków)" required minlength="6">
-                    <button type="submit">Załóż konto</button>
+                    <label>Nazwa użytkownika</label>
+                    <input type="text" id="reg-username" placeholder="3-25 znaków (litery, cyfry)" required minlength="3">
+                    <label>Hasło (min. 8 znaków, duża litera, cyfra, znak specjalny)</label>
+                    <input type="password" id="reg-password" placeholder="np. Haslo123!" required minlength="8">
+                    <button type="submit" class="btn btn-success full">Utwórz bezpieczne konto</button>
                 </form>
             </div>
         </section>
 
-        <section id="app-section" class="hidden">
+        <section id="tickets-view" class="hidden">
+            <div class="stats-grid">
+                <div class="stat-card"><span class="stat-label">Wszystkie</span><strong id="stat-total">0</strong></div>
+                <div class="stat-card blue"><span class="stat-label">Otwarte</span><strong id="stat-open">0</strong></div>
+                <div class="stat-card amber"><span class="stat-label">W trakcie</span><strong id="stat-progress">0</strong></div>
+                <div class="stat-card red"><span class="stat-label">Krytyczne</span><strong id="stat-critical">0</strong></div>
+            </div>
+
             <div class="card">
-                <h2>Nowe zgłoszenie IT</h2>
-                <form id="ticket-form">
-                    <input type="text" id="ticket-title" placeholder="Temat usterki (np. Brak internetu w sali 12)" required minlength="3">
-                    <textarea id="ticket-desc" placeholder="Szczegółowy opis problemu..." required minlength="5"></textarea>
-                    <button type="submit">Dodaj zgłoszenie</button>
+                <h2>+ Nowe zgłoszenie IT</h2>
+                <form id="ticket-form" class="form-grid">
+                    <input type="text" id="ticket-title" placeholder="Temat usterki (np. Awaria switcha w sali 14)" required minlength="3" class="span-2">
+                    <select id="ticket-category">
+                        <option value="Sprzęt">Kategoria: Sprzęt</option>
+                        <option value="Sieć">Kategoria: Sieć</option>
+                        <option value="Oprogramowanie">Kategoria: Oprogramowanie</option>
+                        <option value="Bezpieczeństwo">Kategoria: Bezpieczeństwo</option>
+                        <option value="Inne">Kategoria: Inne</option>
+                    </select>
+                    <select id="ticket-priority">
+                        <option value="Niski">Priorytet: Niski</option>
+                        <option value="Średni" selected>Priorytet: Średni</option>
+                        <option value="Wysoki">Priorytet: Wysoki</option>
+                        <option value="Krytyczny">Priorytet: Krytyczny</option>
+                    </select>
+                    <textarea id="ticket-desc" placeholder="Szczegółowy opis problemu..." required minlength="5" class="span-2"></textarea>
+                    <button type="submit" class="btn btn-primary span-2">Wyślij zgłoszenie</button>
                 </form>
             </div>
 
-            <h2>Lista zgłoszeń</h2>
+            <div class="filter-bar">
+                <input type="text" id="search-input" placeholder="Szukaj po tytule, opisie lub autorze...">
+                <select id="filter-status">
+                    <option value="all">Wszystkie statusy</option>
+                    <option value="otwarte">Otwarte</option>
+                    <option value="w trakcie">W trakcie</option>
+                    <option value="zamknięte">Zamknięte</option>
+                </select>
+                <select id="filter-priority">
+                    <option value="all">Wszystkie priorytety</option>
+                    <option value="Krytyczny">Krytyczny</option>
+                    <option value="Wysoki">Wysoki</option>
+                    <option value="Średni">Średni</option>
+                    <option value="Niski">Niski</option>
+                </select>
+                <a href="/api/tickets/export/csv" class="btn btn-outline" style="text-align:center;text-decoration:none;">Eksport CSV</a>
+            </div>
+
             <div id="tickets-list"></div>
         </section>
+
+        <section id="profile-view" class="hidden">
+            <div class="card">
+                <h2>Zmiana hasła</h2>
+                <p class="muted">Ze względów bezpieczeństwa podaj obecne hasło, aby ustawić nowe.</p>
+                <form id="password-form">
+                    <label>Obecne hasło</label>
+                    <input type="password" id="old-password" required>
+                    <label>Nowe hasło (min. 8 znaków, duża litera, cyfra, znak specjalny)</label>
+                    <input type="password" id="new-password" required minlength="8">
+                    <button type="submit" class="btn btn-primary">Zmień hasło</button>
+                </form>
+            </div>
+        </section>
+
+        <section id="admin-view" class="hidden">
+            <div class="card">
+                <h2>Zarządzanie użytkownikami</h2>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr><th>ID</th><th>Login</th><th>Rola</th><th>Status</th><th>Akcja</th></tr>
+                        </thead>
+                        <tbody id="admin-users-body"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="card">
+                <h2>Dziennik Zdarzeń Bezpieczeństwa (Audit Log)</h2>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr><th>Czas</th><th>Poziom</th><th>Użytkownik</th><th>Zdarzenie</th><th>Szczegóły</th><th>IP</th></tr>
+                        </thead>
+                        <tbody id="admin-logs-body"></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <div id="edit-modal" class="modal hidden">
+            <div class="card modal-content">
+                <h2>Edytuj zgłoszenie</h2>
+                <form id="edit-ticket-form">
+                    <input type="hidden" id="edit-id">
+                    <label>Tytuł</label>
+                    <input type="text" id="edit-title" required minlength="3">
+                    <label>Priorytet</label>
+                    <select id="edit-priority">
+                        <option value="Niski">Niski</option>
+                        <option value="Średni">Średni</option>
+                        <option value="Wysoki">Wysoki</option>
+                        <option value="Krytyczny">Krytyczny</option>
+                    </select>
+                    <label>Opis</label>
+                    <textarea id="edit-desc" required minlength="5"></textarea>
+                    <div class="actions-row">
+                        <button type="submit" class="btn btn-success">Zapisz zmiany</button>
+                        <button type="button" id="close-modal-btn" class="btn btn-outline">Anuluj</button>
+                    </div>
+                </form>
+            </div>
+        </div>
     </main>
 
     <script src="app.js"></script>
