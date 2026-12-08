@@ -2,6 +2,14 @@ let currentUser = null;
 let csrfToken = '';
 let allTickets = [];
 let allKbArticles = [];
+let allAssets = [];
+
+const CANNED_RESPONSES = [
+    'Przyjęto zgłoszenie. Rozpoczynamy diagnostykę usterki.',
+    'Proszę o ponowne uruchomienie stanowiska i potwierdzenie, czy problem nadal występuje.',
+    'Usterka została usunięta. Prosimy o weryfikację i ocenę obsługi.',
+    'Sprzęt został przekazany do serwisu zastępczego.'
+];
 
 async function initCsrf() {
     const res = await fetch('/api/csrf-token');
@@ -28,19 +36,58 @@ function showAlert(msg, type = 'error') {
 }
 
 function switchTab(activeId) {
-    ['tickets', 'kb', 'profile', 'admin'].forEach(name => {
+    ['tickets', 'assets', 'kb', 'profile', 'admin'].forEach(name => {
         document.getElementById(`tab-${name}`).classList.toggle('active', name === activeId);
         document.getElementById(`${name}-view`).classList.toggle('hidden', name !== activeId);
     });
-    if (activeId === 'tickets') loadTickets();
+    if (activeId === 'tickets') { loadAssetsDropdown(); loadTickets(); }
+    if (activeId === 'assets') loadAssetsTable();
     if (activeId === 'kb') loadKb();
     if (activeId === 'admin') loadAdminPanel();
 }
 
 document.getElementById('tab-tickets').addEventListener('click', () => switchTab('tickets'));
+document.getElementById('tab-assets').addEventListener('click', () => switchTab('assets'));
 document.getElementById('tab-kb').addEventListener('click', () => switchTab('kb'));
 document.getElementById('tab-profile').addEventListener('click', () => switchTab('profile'));
 document.getElementById('tab-admin').addEventListener('click', () => switchTab('admin'));
+
+// Powiadomienia
+document.getElementById('notif-btn').addEventListener('click', () => {
+    document.getElementById('notif-dropdown').classList.toggle('hidden');
+});
+
+document.getElementById('notif-read-btn').addEventListener('click', async () => {
+    await apiFetch('/api/notifications/read-all', { method: 'PATCH' });
+    loadNotifications();
+});
+
+async function loadNotifications() {
+    const res = await fetch('/api/notifications');
+    if (!res.ok) return;
+    const notifs = await res.json();
+    const unread = notifs.filter(n => !n.is_read).length;
+
+    const badge = document.getElementById('notif-count');
+    badge.textContent = unread;
+    badge.classList.toggle('hidden', unread === 0);
+
+    const list = document.getElementById('notif-list');
+    list.innerHTML = '';
+    if (notifs.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'notif-item';
+        empty.textContent = 'Brak powiadomień.';
+        list.appendChild(empty);
+        return;
+    }
+    notifs.forEach(n => {
+        const item = document.createElement('div');
+        item.className = `notif-item ${n.is_read ? '' : 'notif-unread'}`;
+        item.textContent = n.message;
+        list.appendChild(item);
+    });
+}
 
 async function checkAuth() {
     await initCsrf();
@@ -55,11 +102,15 @@ async function checkAuth() {
         const isAdmin = currentUser.role === 'admin';
         document.getElementById('tab-admin').classList.toggle('hidden', !isAdmin);
         document.getElementById('kb-admin-box').classList.toggle('hidden', !isAdmin);
+        document.getElementById('asset-admin-box').classList.toggle('hidden', !isAdmin);
+        document.getElementById('asset-action-th').classList.toggle('hidden', !isAdmin);
+
+        loadNotifications();
         switchTab('tickets');
     } else {
         currentUser = null;
         document.getElementById('auth-section').classList.remove('hidden');
-        ['tickets-view', 'kb-view', 'profile-view', 'admin-view', 'nav-tabs', 'user-bar'].forEach(id => {
+        ['tickets-view', 'assets-view', 'kb-view', 'profile-view', 'admin-view', 'nav-tabs', 'user-bar'].forEach(id => {
             document.getElementById(id).classList.add('hidden');
         });
     }
@@ -105,6 +156,86 @@ document.getElementById('logout-btn').addEventListener('click', async () => {
     checkAuth();
 });
 
+// CMDB (Sprzęt)
+async function loadAssetsDropdown() {
+    const res = await fetch('/api/assets');
+    if (!res.ok) return;
+    allAssets = await res.json();
+    const sel = document.getElementById('ticket-asset');
+    sel.innerHTML = '<option value="">Powiązany sprzęt CMDB (opcjonalnie)...</option>';
+    allAssets.forEach(a => {
+        const opt = document.createElement('option');
+        opt.value = a.id;
+        opt.textContent = `${a.name} (${a.serial_number}) – ${a.location}`;
+        sel.appendChild(opt);
+    });
+}
+
+async function loadAssetsTable() {
+    const res = await fetch('/api/assets');
+    if (!res.ok) return;
+    allAssets = await res.json();
+    const tbody = document.getElementById('assets-body');
+    tbody.innerHTML = '';
+    const isAdmin = currentUser && currentUser.role === 'admin';
+
+    allAssets.forEach(a => {
+        const tr = document.createElement('tr');
+        const tdId = document.createElement('td'); tdId.textContent = a.id;
+        const tdName = document.createElement('td'); tdName.textContent = a.name;
+        const tdType = document.createElement('td'); tdType.textContent = a.type;
+        const tdSer = document.createElement('td'); tdSer.textContent = a.serial_number;
+        const tdLoc = document.createElement('td'); tdLoc.textContent = a.location;
+        const tdSt = document.createElement('td'); tdSt.textContent = a.status;
+        tr.append(tdId, tdName, tdType, tdSer, tdLoc, tdSt);
+
+        if (isAdmin) {
+            const tdAct = document.createElement('td');
+            const sel = document.createElement('select');
+            sel.style.marginBottom = '0';
+            sel.style.padding = '0.35rem';
+            ['Sprawny', 'W serwisie', 'Wycofany'].forEach(st => {
+                const o = document.createElement('option');
+                o.value = st;
+                o.textContent = st;
+                if (st === a.status) o.selected = true;
+                sel.appendChild(o);
+            });
+            sel.addEventListener('change', async () => {
+                const r = await apiFetch(`/api/assets/${a.id}/status`, {
+                    method: 'PATCH',
+                    body: JSON.stringify({ status: sel.value })
+                });
+                const d = await r.json();
+                showAlert(r.ok ? d.message : d.error, r.ok ? 'success' : 'error');
+                if (r.ok) loadAssetsTable();
+            });
+            tdAct.appendChild(sel);
+            tr.appendChild(tdAct);
+        }
+        tbody.appendChild(tr);
+    });
+}
+
+document.getElementById('asset-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const res = await apiFetch('/api/assets', {
+        method: 'POST',
+        body: JSON.stringify({
+            name: document.getElementById('asset-name').value,
+            type: document.getElementById('asset-type').value,
+            serial_number: document.getElementById('asset-serial').value,
+            location: document.getElementById('asset-location').value
+        })
+    });
+    const data = await res.json();
+    showAlert(res.ok ? data.message : data.error, res.ok ? 'success' : 'error');
+    if (res.ok) {
+        e.target.reset();
+        loadAssetsTable();
+    }
+});
+
 // Zgłoszenia
 document.getElementById('ticket-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -114,6 +245,7 @@ document.getElementById('ticket-form').addEventListener('submit', async (e) => {
             title: document.getElementById('ticket-title').value,
             category: document.getElementById('ticket-category').value,
             priority: document.getElementById('ticket-priority').value,
+            asset_id: document.getElementById('ticket-asset').value || null,
             description: document.getElementById('ticket-desc').value
         })
     });
@@ -122,6 +254,7 @@ document.getElementById('ticket-form').addEventListener('submit', async (e) => {
         showAlert(data.message, 'success');
         e.target.reset();
         loadTickets();
+        loadNotifications();
     } else {
         showAlert(data.error, 'error');
     }
@@ -130,6 +263,15 @@ document.getElementById('ticket-form').addEventListener('submit', async (e) => {
 ['search-input', 'filter-status', 'filter-priority'].forEach(id => {
     document.getElementById(id).addEventListener('input', renderTickets);
 });
+
+function formatSla(slaIso, status) {
+    if (!slaIso || status === 'zamknięte') return null;
+    const diffMs = new Date(slaIso).getTime() - Date.now();
+    if (diffMs <= 0) return { text: 'PRZEKROCZONE SLA', late: true };
+    const hrs = Math.floor(diffMs / 3600000);
+    const mins = Math.floor((diffMs % 3600000) / 60000);
+    return { text: `SLA: ${hrs}h ${mins}m`, late: false };
+}
 
 async function loadTickets() {
     const res = await fetch('/api/tickets');
@@ -150,7 +292,8 @@ async function renderTickets() {
     const pr = document.getElementById('filter-priority').value;
 
     const filtered = allTickets.filter(t => {
-        const matchText = t.title.toLowerCase().includes(q) || t.description.toLowerCase().includes(q) || t.author.toLowerCase().includes(q);
+        const assetTxt = (t.asset_name || '').toLowerCase();
+        const matchText = t.title.toLowerCase().includes(q) || t.description.toLowerCase().includes(q) || t.author.toLowerCase().includes(q) || assetTxt.includes(q);
         const matchStatus = st === 'all' || t.status === st;
         const matchPrio = pr === 'all' || t.priority === pr;
         return matchText && matchStatus && matchPrio;
@@ -185,18 +328,28 @@ async function renderTickets() {
         catBadge.textContent = t.category;
 
         badges.append(stBadge, prBadge, catBadge);
+
+        const slaInfo = formatSla(t.sla_due_at, t.status);
+        if (slaInfo) {
+            const slaBadge = document.createElement('span');
+            slaBadge.className = `badge ${slaInfo.late ? 'badge-sla-late' : 'badge-sla-ok'}`;
+            slaBadge.textContent = slaInfo.text;
+            badges.appendChild(slaBadge);
+        }
+
         header.append(h3, badges);
 
         const meta = document.createElement('small');
         meta.style.color = '#94a3b8';
-        meta.textContent = `Autor: ${t.author} | Opiekun: ${t.assignee_name || 'Nieprzypisano'} | Data: ${t.created_at}`;
+        const assetPart = t.asset_name ? ` | Sprzęt: ${t.asset_name} (${t.asset_serial})` : '';
+        meta.textContent = `Autor: ${t.author} | Opiekun: ${t.assignee_name || 'Nieprzypisano'}${assetPart} | Data: ${t.created_at}`;
 
         const desc = document.createElement('p');
         desc.textContent = t.description;
 
         card.append(header, meta, desc);
 
-        // Przyciski akcji
+        // Akcje
         const actions = document.createElement('div');
         actions.className = 'actions-row';
 
@@ -235,7 +388,7 @@ async function renderTickets() {
 
         if (actions.children.length > 0) card.appendChild(actions);
 
-        // System oceny dla zamkniętych zgłoszeń
+        // Ocena
         if (t.status === 'zamknięte') {
             const rBox = document.createElement('div');
             rBox.className = 'rating-box';
@@ -281,6 +434,20 @@ async function renderTickets() {
 
         let internalCheckbox = null;
         if (currentUser.role === 'admin') {
+            const canned = document.createElement('select');
+            canned.className = 'canned-select';
+            canned.innerHTML = '<option value="">Szablon...</option>';
+            CANNED_RESPONSES.forEach(txt => {
+                const o = document.createElement('option');
+                o.value = txt;
+                o.textContent = txt.slice(0, 28) + '...';
+                canned.appendChild(o);
+            });
+            canned.addEventListener('change', () => {
+                if (canned.value) { input.value = canned.value; canned.value = ''; }
+            });
+            form.appendChild(canned);
+
             const lbl = document.createElement('label');
             lbl.className = 'internal-check';
             internalCheckbox = document.createElement('input');
@@ -306,7 +473,7 @@ async function renderTickets() {
             });
             const data = await r.json();
             showAlert(r.ok ? data.message : data.error, r.ok ? 'success' : 'error');
-            if (r.ok) loadTickets();
+            if (r.ok) { loadTickets(); loadNotifications(); }
         });
 
         commentsBox.appendChild(form);
@@ -319,7 +486,7 @@ async function updateTicketStatus(id, action) {
     const res = await apiFetch(`/api/tickets/${id}/${action}`, { method: 'PATCH' });
     const data = await res.json();
     showAlert(res.ok ? data.message : data.error, res.ok ? 'success' : 'error');
-    if (res.ok) loadTickets();
+    if (res.ok) { loadTickets(); loadNotifications(); }
 }
 
 async function rateTicket(id, rating) {
@@ -420,10 +587,7 @@ document.getElementById('kb-form').addEventListener('submit', async (e) => {
     });
     const data = await res.json();
     showAlert(res.ok ? data.message : data.error, res.ok ? 'success' : 'error');
-    if (res.ok) {
-        e.target.reset();
-        loadKb();
-    }
+    if (res.ok) { e.target.reset(); loadKb(); }
 });
 
 // Profil
