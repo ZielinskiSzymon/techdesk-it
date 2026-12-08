@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>TechDesk Pro – System Zgłoszeń IT</title>
+    <title>TechDesk Pro – System ITSM & Helpdesk</title>
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -14,13 +14,24 @@
         </div>
         <nav id="nav-tabs" class="nav-tabs hidden">
             <button id="tab-tickets" class="nav-btn active">Zgłoszenia</button>
+            <button id="tab-assets" class="nav-btn">Sprzęt (CMDB)</button>
             <button id="tab-kb" class="nav-btn">Baza Wiedzy</button>
             <button id="tab-profile" class="nav-btn">Mój Profil</button>
             <button id="tab-admin" class="nav-btn hidden">Panel Admina</button>
         </nav>
         <div id="user-bar" class="user-bar hidden">
+            <div class="notif-wrap">
+                <button id="notif-btn" class="btn btn-outline btn-sm">🔔 <span id="notif-count" class="notif-badge hidden">0</span></button>
+                <div id="notif-dropdown" class="notif-dropdown hidden">
+                    <div class="notif-header">
+                        <strong>Powiadomienia</strong>
+                        <button id="notif-read-btn" class="btn-link">Oznacz przeczytane</button>
+                    </div>
+                    <div id="notif-list"></div>
+                </div>
+            </div>
             <span id="user-info" class="user-pill"></span>
-            <button id="logout-btn" class="btn btn-outline">Wyloguj</button>
+            <button id="logout-btn" class="btn btn-outline btn-sm">Wyloguj</button>
         </div>
     </header>
 
@@ -31,7 +42,7 @@
         <section id="auth-section" class="auth-grid">
             <div class="card">
                 <h2>Logowanie do systemu</h2>
-                <p class="muted">Sesje HTTP-Only, tokeny CSRF oraz ochrona przed Brute-Force.</p>
+                <p class="muted">Sesje HTTP-Only, tokeny CSRF, Helmet CSP oraz ochrona przed Brute-Force.</p>
                 <form id="login-form">
                     <label>Login</label>
                     <input type="text" id="login-username" placeholder="np. admin" required>
@@ -75,10 +86,13 @@
                         <option value="Inne">Kategoria: Inne</option>
                     </select>
                     <select id="ticket-priority">
-                        <option value="Niski">Priorytet: Niski</option>
-                        <option value="Średni" selected>Priorytet: Średni</option>
-                        <option value="Wysoki">Priorytet: Wysoki</option>
-                        <option value="Krytyczny">Priorytet: Krytyczny</option>
+                        <option value="Niski">Priorytet: Niski (SLA 72h)</option>
+                        <option value="Średni" selected>Priorytet: Średni (SLA 24h)</option>
+                        <option value="Wysoki">Priorytet: Wysoki (SLA 8h)</option>
+                        <option value="Krytyczny">Priorytet: Krytyczny (SLA 2h)</option>
+                    </select>
+                    <select id="ticket-asset" class="span-2">
+                        <option value="">Powiązany sprzęt CMDB (opcjonalnie)...</option>
                     </select>
                     <textarea id="ticket-desc" placeholder="Szczegółowy opis problemu..." required minlength="5" class="span-2"></textarea>
                     <button type="submit" class="btn btn-primary span-2">Wyślij zgłoszenie</button>
@@ -86,7 +100,7 @@
             </div>
 
             <div class="filter-bar">
-                <input type="text" id="search-input" placeholder="Szukaj po tytule, opisie lub autorze...">
+                <input type="text" id="search-input" placeholder="Szukaj po tytule, opisie, sprzęcie lub autorze...">
                 <select id="filter-status">
                     <option value="all">Wszystkie statusy</option>
                     <option value="otwarte">Otwarte</option>
@@ -104,6 +118,38 @@
             </div>
 
             <div id="tickets-list"></div>
+        </section>
+
+        <!-- INWENTARZ SPRZĘTU (CMDB) -->
+        <section id="assets-view" class="hidden">
+            <div id="asset-admin-box" class="card hidden">
+                <h2>+ Dodaj urządzenie do Inwentarza (CMDB)</h2>
+                <form id="asset-form" class="form-grid">
+                    <input type="text" id="asset-name" placeholder="Nazwa (np. Komputer PC-15)" required>
+                    <select id="asset-type">
+                        <option value="Komputer">Komputer</option>
+                        <option value="Sieć">Sieć (Router/Switch)</option>
+                        <option value="Projektor">Projektor / Monitor</option>
+                        <option value="Drukarka">Drukarka</option>
+                        <option value="Inne">Inne</option>
+                    </select>
+                    <input type="text" id="asset-serial" placeholder="Numer seryjny (np. SN-2026-99)" required>
+                    <input type="text" id="asset-location" placeholder="Lokalizacja (np. Sala 12)" required>
+                    <button type="submit" class="btn btn-primary span-2">Dodaj urządzenie</button>
+                </form>
+            </div>
+
+            <div class="card">
+                <h2>Inwentarz Sprzętu IT (CMDB)</h2>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr><th>ID</th><th>Nazwa</th><th>Typ</th><th>Nr seryjny</th><th>Lokalizacja</th><th>Status</th><th id="asset-action-th" class="hidden">Zmień status</th></tr>
+                        </thead>
+                        <tbody id="assets-body"></tbody>
+                    </table>
+                </div>
+            </div>
         </section>
 
         <!-- BAZA WIEDZY -->
@@ -176,7 +222,10 @@
             </div>
 
             <div class="card">
-                <h2>Dziennik Zdarzeń Bezpieczeństwa (Audit Log)</h2>
+                <div class="ticket-header" style="margin-bottom:1rem;">
+                    <h2 style="margin:0;">Dziennik Zdarzeń Bezpieczeństwa (Audit Log)</h2>
+                    <a href="/api/admin/logs/export" class="btn btn-outline btn-sm" style="text-decoration:none;">Eksport JSON</a>
+                </div>
                 <div class="table-wrap">
                     <table>
                         <thead>

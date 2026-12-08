@@ -18,30 +18,51 @@ body { margin: 0; background: var(--bg); color: var(--text); line-height: 1.5; }
 .hidden { display: none !important; }
 
 .topbar {
-    background: rgba(17, 24, 39, 0.9);
+    background: rgba(17, 24, 39, 0.92);
     backdrop-filter: blur(10px);
     border-bottom: 1px solid var(--border);
-    padding: 0.9rem 2rem;
+    padding: 0.85rem 1.8rem;
     display: flex;
     justify-content: space-between;
     align-items: center;
     position: sticky;
     top: 0;
     z-index: 50;
+    gap: 1rem;
+    flex-wrap: wrap;
 }
 .brand { display: flex; align-items: center; gap: 0.6rem; }
 .brand-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--primary); box-shadow: 0 0 10px var(--primary); }
-.topbar h1 { margin: 0; font-size: 1.25rem; letter-spacing: 0.5px; }
+.topbar h1 { margin: 0; font-size: 1.2rem; letter-spacing: 0.5px; }
 .accent { color: var(--primary); }
 
-.nav-tabs { display: flex; gap: 0.4rem; flex-wrap: wrap; }
-.nav-btn { background: transparent; color: var(--muted); border: 1px solid transparent; padding: 0.5rem 0.9rem; border-radius: 6px; cursor: pointer; font-weight: 600; }
+.nav-tabs { display: flex; gap: 0.35rem; flex-wrap: wrap; }
+.nav-btn { background: transparent; color: var(--muted); border: 1px solid transparent; padding: 0.45rem 0.85rem; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 0.88rem; }
 .nav-btn.active { background: var(--surface-2); color: #fff; border-color: var(--border); }
 
-.user-bar { display: flex; align-items: center; gap: 0.8rem; }
-.user-pill { background: var(--surface-2); padding: 0.4rem 0.8rem; border-radius: 99px; font-size: 0.85rem; border: 1px solid var(--border); }
+.user-bar { display: flex; align-items: center; gap: 0.65rem; }
+.user-pill { background: var(--surface-2); padding: 0.35rem 0.75rem; border-radius: 99px; font-size: 0.82rem; border: 1px solid var(--border); }
 
-.container { max-width: 1080px; margin: 2rem auto; padding: 0 1.2rem; }
+.notif-wrap { position: relative; }
+.notif-badge { background: var(--danger); color: #fff; border-radius: 99px; padding: 0.05rem 0.4rem; font-size: 0.72rem; margin-left: 0.2rem; }
+.notif-dropdown {
+    position: absolute;
+    right: 0;
+    top: 115%;
+    width: 320px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+    z-index: 90;
+    padding: 0.8rem;
+}
+.notif-header { display: flex; justify-content: space-between; align-items: center; padding-bottom: 0.5rem; border-bottom: 1px solid var(--border); margin-bottom: 0.5rem; }
+.btn-link { background: none; border: none; color: var(--primary); cursor: pointer; font-size: 0.8rem; }
+.notif-item { padding: 0.55rem; border-radius: 6px; font-size: 0.84rem; margin-bottom: 0.35rem; background: var(--bg); border: 1px solid var(--border); }
+.notif-unread { border-left: 3px solid var(--primary); }
+
+.container { max-width: 1100px; margin: 2rem auto; padding: 0 1.2rem; }
 .auth-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin-top: 2rem; }
 .stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1rem; margin-bottom: 1.5rem; }
 
@@ -102,6 +123,8 @@ textarea { min-height: 85px; resize: vertical; }
 .badge-prio-Średni { background: rgba(59, 130, 246, 0.2); color: #93c5fd; }
 .badge-prio-Niski { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; }
 .badge-cat { background: var(--surface-2); color: var(--muted); }
+.badge-sla-ok { background: rgba(16, 185, 129, 0.18); color: #6ee7b7; }
+.badge-sla-late { background: rgba(239, 68, 68, 0.3); color: #fca5a5; }
 
 .actions-row { display: flex; gap: 0.5rem; margin: 0.8rem 0; flex-wrap: wrap; align-items: center; }
 .comments-box { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border); }
@@ -109,6 +132,7 @@ textarea { min-height: 85px; resize: vertical; }
 .comment-internal { border-left: 4px solid var(--purple); background: rgba(168, 85, 247, 0.1); }
 .comment-form { display: flex; gap: 0.5rem; margin-top: 0.8rem; align-items: center; flex-wrap: wrap; }
 .comment-form input[type="text"] { margin-bottom: 0; flex: 1; min-width: 200px; }
+.canned-select { width: auto; max-width: 200px; margin-bottom: 0; padding: 0.45rem; font-size: 0.82rem; }
 .internal-check { display: flex; align-items: center; gap: 0.35rem; font-size: 0.82rem; color: #d8b4fe; margin: 0; cursor: pointer; }
 .internal-check input { width: auto; margin: 0; }
 
